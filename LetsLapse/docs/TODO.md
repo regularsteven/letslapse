@@ -11,6 +11,30 @@ live inline.
 
 ## Open
 
+### Gallery: Save to Photos for a multi-selection — built 2026-12-04 (code first), what is left
+
+**Detail:** [gallery-save-to-photos.md](gallery-save-to-photos.md) §0 (what was
+built, what was verified, the decisions taken). Select projects in the Gallery
+and save the finished, edited version of each into a **LetsLapse** album in
+Photos: stills as JPEG, videos and interval shoots as MP4 (HEVC Main 10, H.264
+fallback, sound as AAC) with the capture date and GPS. The iPhone's bottom bar
+(Save to Photos · Compress · PicPlace), the iPad and Mac header buttons, the
+batch and single-tile menus, the banner (progress, Cancel, done, each failure
+with its reason, Retry the failed), the access alert, the space question.
+Verified on an iOS 27 Simulator (six mixed projects read back from Photos, a
+skip, a failure, cancel, retry, a background trip); not committed. Left:
+
+- **Steven's look** at it, then the design mirrors (doc §6).
+- **A device run** on the 18 Pro: the background GPU/encoder abort, a 48 MP
+  raw's memory, encode times and how long Cancel takes on a clip, `.limited`
+  and denied access, the album in a real library.
+- **iPad** layout of the header buttons; **a Mac save** against a throwaway
+  Photos library (the entitlement is in; nothing has been saved there).
+- The P3 branch of the clip copy (no P3 source was in the bench); the space
+  question (needs a near-full disk).
+- Move the project screen's older Save to Photos (`saveGradedPhoto`, add-only,
+  no album or date) onto the same engine.
+
 ### Burst stacking — engines built 2026-11-21, corrected 2026-11-24, in the app 2026-12-04 (code first), what is left
 
 **Detail and the corrections to the first report:**
@@ -955,7 +979,9 @@ had two it cannot offer yet:
 - **Export / Share.** `exportProject` writes one full-size `.lapse` per project into
   `tmp/` for one share sheet (`ProjectArchiveShare.swift`); N projects would mean N full
   copies at once. Needs a multi-archive export (sequential, into one folder or one
-  share) before it can join the menu.
+  share) before it can join the menu. (Saving the *finished* pictures and clips of
+  several projects to Photos is its own job, built 2026-12-04 — *Gallery: Save to
+  Photos for a multi-selection*, [gallery-save-to-photos.md](gallery-save-to-photos.md).)
 - ~~The single-project menu's Delete… deleted at once~~ — confirms since 2026-09-28
   (the same dialog, worded for one project).
 

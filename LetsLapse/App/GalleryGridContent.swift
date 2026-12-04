@@ -62,9 +62,11 @@ struct GalleryGridContent: View {
     /// Projects…, or one tile's Delete… (one id; it confirms too since
     /// 2026-09-28).
     @State private var pendingBatchDelete: [UUID]?
-    /// The multi-selection's Clone and compress… — the projects it takes.
-    @State private var batchClone: [AppModel.CaptureProject]?
-    @StateObject private var batchCloneJob = DNGArchiveJob()
+    /// The multi-selection's Clone and compress… — the host owns the sheet
+    /// and its job (2026-12-04), so the selection's action bar opens the same
+    /// one.
+    var onBatchClone: ([AppModel.CaptureProject]) -> Void = { _ in }
+    var batchCloneRunning = false
 
     var body: some View {
         Group {
@@ -102,12 +104,6 @@ struct GalleryGridContent: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(batchDeleteMessage)
-        }
-        .sheet(isPresented: Binding(get: { batchClone != nil }, set: { if !$0 { batchClone = nil } })) {
-            if let batchClone {
-                DNGArchiveSheet(captures: batchClone, job: batchCloneJob)
-                    .environmentObject(model)
-            }
         }
     }
 
@@ -314,19 +310,28 @@ struct GalleryGridContent: View {
     @ViewBuilder
     private var batchContextMenu: some View {
         let captures = selectedCaptures
+        // Save to Photos (2026-12-04): the finished picture or clip of each,
+        // into the LetsLapse album — the action bar's first button too.
+        Button {
+            model.saveToPhotos(captures)
+        } label: {
+            Label("Save \(captures.count) to Photos", systemImage: "square.and.arrow.down")
+        }
+        .disabled(model.photosSave.isBusy)
+
         // Clone and compress takes stills projects whose frames are here; the
         // rest are left out of the run, and the row says how many go.
         let clonable = captures.filter { model.canCloneAndCompress($0) && model.isAvailable(.frames, for: $0) }
         if !clonable.isEmpty {
             Button {
-                batchClone = clonable
+                onBatchClone(clonable)
             } label: {
                 Label(clonable.count == captures.count
                       ? "Clone and compress\u{2026}"
                       : "Clone and compress \(clonable.count) of \(captures.count)\u{2026}",
                       systemImage: "doc.zipper")
             }
-            .disabled(batchCloneJob.isRunning)
+            .disabled(batchCloneRunning)
         }
 
         if model.picplace.canSync {
@@ -456,6 +461,15 @@ struct GalleryGridContent: View {
         } label: {
             Label("Edit", systemImage: "pencil")
         }
+
+        // The single project's Save to Photos — the batch's engine, so it
+        // lands in the LetsLapse album with its date too.
+        Button {
+            model.saveToPhotos([capture])
+        } label: {
+            Label("Save to Photos", systemImage: "square.and.arrow.down")
+        }
+        .disabled(model.photosSave.isBusy)
 
         #if os(macOS)
         Button {

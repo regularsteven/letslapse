@@ -4872,6 +4872,8 @@ final class AppModel: ObservableObject {
     /// Render Edits runs and approved pictures being brought up to date
     /// (`App/ApprovedAssets.swift`) — its own observable, as the two above.
     let approvals = ApprovedAssetsStore()
+    /// The Gallery's Save to Photos run (App/PhotosSave.swift).
+    let photosSave = PhotosSaveRun()
 
     /// Drops one project's cached size — for paths that change a folder's
     /// contents without persisting the library (field notes today).

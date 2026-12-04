@@ -252,6 +252,96 @@ enum VideoGrader {
         return outputURL
     }
 
+    /// A share-ready copy of a clip for Save to Photos (2026-12-04,
+    /// docs/gallery-save-to-photos.md): ALWAYS a new `.mp4` in the temporary
+    /// folder — HEVC first, H.264 if the HEVC encode fails — with `grade`
+    /// baked in when there is one, the project's turn on (the asset is read
+    /// through `TurnedMedia`), the sound kept (AAC in an mp4,
+    /// `CompositionExporter`), and the source's size and frame rate. Unlike
+    /// `bakedCopy` a nil or identity grade still writes a file: ProRes, a
+    /// `.mov` or a P3 Main10 blend all leave as the one format a share takes.
+    ///
+    /// The stream is tagged with the source's primaries (a Main10 blend is
+    /// Display P3, everything else BT.709), so a re-encode never re-tints.
+    static func shareReadyCopy(
+        of sourceURL: URL,
+        grade: PhotoGrade?,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> URL {
+        let asset = await TurnedMedia.asset(for: sourceURL)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+            throw GradeError.exportFailed("the clip has no video track")
+        }
+        let grade = grade.flatMap { $0.isIdentity ? nil : $0 }
+        let duration = grade?.isKeyframed == true ? (try? await asset.load(.duration))?.seconds : nil
+        let composition = grade.flatMap {
+            composition(for: asset, grade: $0, durationSeconds: duration, cropped: true)
+        }
+        let isP3 = await Self.carriesP3(track)
+        let natural = try await track.load(.naturalSize)
+        let nominal = (try? await track.load(.nominalFrameRate)) ?? 30
+        let fps = nominal > 0 ? Double(nominal) : 30
+        let size: CGSize
+        if let composition {
+            // As `bakedCopy`: the composition's own size (the crop's, when
+            // there is one), at the source's rate, stated rather than
+            // inherited.
+            let preferred = try await track.load(.preferredTransform)
+            let oriented = CGRect(origin: .zero, size: natural).applying(preferred)
+            let orientedSize = CGSize(width: max(2, Int(abs(oriented.width).rounded()) & ~1),
+                                      height: max(2, Int(abs(oriented.height).rounded()) & ~1))
+            if let crop = grade?.crop, !crop.isFull {
+                let sized = composition.renderSize
+                size = sized.width >= 2 && sized.height >= 2 ? sized : crop.outputSize(for: orientedSize)
+            } else {
+                size = orientedSize
+            }
+            composition.renderSize = size
+            composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, Int(fps.rounded()))))
+            if isP3 {
+                composition.colorPrimaries = AVVideoColorPrimaries_P3_D65
+                composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+                composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+            }
+        } else {
+            // No composition: the frames come straight off the track at its
+            // natural size and the writer carries its transform (the turn
+            // included).
+            size = CGSize(width: Int(natural.width) & ~1, height: Int(natural.height) & ~1)
+        }
+        for profile in [VideoEncodePolicy.Profile.hevcMain10, .h264High8Bit] {
+            let policy = VideoEncodePolicy(
+                profile: profile, width: Int(size.width), height: Int(size.height), fps: fps,
+                primaries: isP3 ? .displayP3 : .rec709)
+            let outputURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LetsLapse-share-\(UUID().uuidString).mp4")
+            do {
+                try await CompositionExporter.export(
+                    asset: asset, composition: composition, to: outputURL,
+                    fileType: .mp4, policy: policy, progress: progress)
+                return outputURL
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try? FileManager.default.removeItem(at: outputURL)
+                guard profile == .hevcMain10 else {
+                    throw GradeError.exportFailed(error.localizedDescription)
+                }
+                LLog("save-photos: HEVC encode of \(sourceURL.lastPathComponent) failed (\(error.localizedDescription)) — H.264 instead")
+            }
+        }
+        throw GradeError.exportFailed("no encoder took the clip")
+    }
+
+    /// Whether the track's stream says Display P3 — a 10-bit blend's tag.
+    private static func carriesP3(_ track: AVAssetTrack) async -> Bool {
+        guard let format = (try? await track.load(.formatDescriptions))?.first,
+              let primaries = CMFormatDescriptionGetExtension(
+                format, extensionKey: kCMFormatDescriptionExtension_ColorPrimaries) as? String
+        else { return false }
+        return primaries == (kCMFormatDescriptionColorPrimaries_P3_D65 as String)
+    }
+
     /// The Core Image chain for a grade, anchored at D65: a movie carries no
     /// as-shot temperature tag the way a DNG does, so the white-balance control
     /// is expressed relative to the sRGB white point the frames are encoded
