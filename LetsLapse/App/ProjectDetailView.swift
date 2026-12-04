@@ -65,6 +65,9 @@ struct ProjectDetailView: View {
     /// `FramingReviewWindowRequest`).
     @State private var framingReviewRequest: FramingReviewRequest?
     @ObservedObject private var framingStore = FramingReviewStore.shared
+    /// Denoise, Remove crowd, Brighten and the stabilised long exposure —
+    /// one job at a time, with progress in the row that started it.
+    @ObservedObject private var stackJobs = StackJobStore.shared
     /// Field notes: the project's saved notes (newest first), the "+ Field
     /// note" flow sheet, inline audio playback, and the per-note delete
     /// confirmation.
@@ -176,7 +179,8 @@ struct ProjectDetailView: View {
         }
         .alert(item: $versionPendingDelete) { blend in
             Alert(
-                title: Text("Delete blended clip \(model.versionNumber(for: blend))?"),
+                title: Text(blend.stack.map { "Delete this \($0.kind.title.lowercased())?" }
+                            ?? "Delete blended clip \(model.versionNumber(for: blend))?"),
                 message: Text(deleteVersionMessage(blend)),
                 primaryButton: .destructive(Text("Delete")) { delete(blend) },
                 secondaryButton: .cancel()
@@ -422,9 +426,16 @@ struct ProjectDetailView: View {
             // the fold on a phone — how a headless screenshot reaches the free
             // up space rows (2026-09-23) without a finger.
             .onAppear {
-                guard ProcessInfo.processInfo.environment["LL_SCROLL"] == "picplace" else { return }
+                // `LL_SCROLL=burst` lands on the Burst frames / Originals
+                // section instead (docs/burst-stacking.md › In the app).
+                let target: String
+                switch ProcessInfo.processInfo.environment["LL_SCROLL"] {
+                case "picplace": target = Self.picplaceAnchor
+                case "burst", "originals": target = Self.originalsAnchor
+                default: return
+                }
                 for delay in [0.8, 3.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { scroller.scrollTo(Self.picplaceAnchor, anchor: .center) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { scroller.scrollTo(target, anchor: .top) }
                 }
             }
             #endif
@@ -531,6 +542,8 @@ struct ProjectDetailView: View {
 
     /// The PICPLACE card's scroll id (`LL_SCROLL=picplace`).
     static let picplaceAnchor = "picplace-card"
+    /// The Burst frames / Originals section's (`LL_SCROLL=burst`).
+    static let originalsAnchor = "originals-section"
 
     /// Two columns, twice: the picture beside what is made from it, then the
     /// material beside the management of it.
@@ -589,6 +602,7 @@ struct ProjectDetailView: View {
             // else — its pixel size is a property of the stack, not of the
             // asset the card is showing.
             formatBadge: capture.isPhotoCapture ? nil : formatBadge(for: capture),
+            photoStatus: photoStatus(for: capture),
             onOpenViewer: { url in previewGradedPhoto(capture, url: url) },
             onPlay: { playOriginal(capture) },
             onEditVideo: { url in editVideo(capture, url: url) },
@@ -601,6 +615,14 @@ struct ProjectDetailView: View {
                 ? { previewSequence(capture) } : nil)
     }
 
+    /// The hero's chip while a burst's photo is being made again.
+    private func photoStatus(for capture: AppModel.CaptureProject) -> String? {
+        guard capture.isPhotoCapture, let job = stackJobs.photoJob(for: capture.id) else { return nil }
+        let verb = job.kind == .denoise ? "Denoising" : "Stabilising"
+        guard stackJobs.current == job else { return "\(verb)…" }
+        return "\(verb) \(Int(job.progress * 100))%"
+    }
+
     /// The blended clips already made, filtered by `blendFilter`. No clips at
     /// all hides the section — the button under it is the empty state; a
     /// filter that matches none of them shows `BlendListEmptyState` instead
@@ -608,7 +630,9 @@ struct ProjectDetailView: View {
     /// change. The header count is the FILTERED count, not the project's.
     @ViewBuilder
     private func blendedClipsSection(for capture: AppModel.CaptureProject) -> some View {
-        let versions = model.blends(for: capture)
+        // Stacks made from the frames are listed with the tools that made
+        // them, in the Originals section.
+        let versions = model.blends(for: capture).filter { !$0.isStackOutput }
         if !versions.isEmpty {
             let visible = versions.filter(blendFilter.matches)
             VStack(alignment: .leading, spacing: 8) {
@@ -824,6 +848,7 @@ struct ProjectDetailView: View {
         let isBurst = capture.isPhotoCapture
         return VStack(alignment: .leading, spacing: 8) {
             LLSectionHeader(isBurst ? "Burst frames" : "Originals")
+                .id(Self.originalsAnchor)
             VStack(spacing: 0) {
                 LLRow(
                     title: isBurst ? "Frames behind this photo" : "Source photos",
@@ -832,8 +857,11 @@ struct ProjectDetailView: View {
                     originalsControl(for: capture)
                 }
 
-                if !isBurst {
+                if isBurst {
+                    burstRows(for: capture)
+                } else {
                     framingRows(for: capture)
+                    intervalStackRows(for: capture)
                 }
 
                 Button {
@@ -854,10 +882,24 @@ struct ProjectDetailView: View {
             }
             .llCard()
             .onAppear {
-                if !isBurst {
-                    framingStore.load(id: capture.id, sourceFolder: model.sourceFolderURL(for: capture))
-                }
+                framingStore.load(id: capture.id, sourceFolder: model.sourceFolderURL(for: capture))
+                stackJobs.loadSpan(for: capture, model: model)
             }
+            .task(id: photoRecipeKey(for: capture)) {
+                guard isBurst, let current = model.capture(id: capture.id),
+                      framingStore.isLoaded(capture.id) else { return }
+                // A burst never analysed is analysed on sight (0.5 s on the
+                // 18 Pro), kept in memory until Stabilise writes it.
+                let frames = model.stackFrames(for: current)
+                if framingStore.review(for: capture.id) == nil, frames.count >= 2 {
+                    framingStore.startBurstReview(
+                        id: capture.id, urls: frames,
+                        sourceFolder: model.sourceFolderURL(for: current), automatic: true)
+                }
+                stackJobs.reconcilePhoto(current, model: model)
+            }
+
+            stackResults(for: capture)
             #if os(iOS)
             .sheet(item: $framingReviewRequest) { request in
                 FramingReviewView(captureID: request.id)
@@ -925,6 +967,240 @@ struct ProjectDetailView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(disabledColor)
             }
+        }
+    }
+
+    // MARK: - Burst tools (docs/burst-stacking.md › In the app)
+
+    /// A Photo burst's tools: **Analyse frames** lines every frame up on the
+    /// sharpest (written to `source/framing.json`, as an interval review is);
+    /// **Stabilise frames** commits that analysis, so every stack below uses
+    /// it; then the stacks, each an output listed under the section with
+    /// the recipe that made it. Nothing here changes a frame or the photo.
+    @ViewBuilder private func burstRows(for capture: AppModel.CaptureProject) -> some View {
+        let review = framingStore.review(for: capture.id).flatMap { $0.burst != nil ? $0 : nil }
+        let measuring = framingStore.isMeasuring(capture.id)
+        let disabledColor = Color.secondary.opacity(0.55)
+        let stabilised = review?.isStabilisationCurrent == true
+        let frames = model.stackFrames(for: capture)
+        let denoise = capture.photoMerge == StackRecipe.Kind.denoise.rawValue
+
+        LLRow(title: "Analyse frames", subtitle: burstAnalysisSubtitle(review: review, measuring: measuring, captureID: capture.id)) {
+            if measuring {
+                rowButton("Cancel") { framingStore.cancel(id: capture.id) }
+            } else {
+                rowButton(review == nil ? "Analyse" : "Again") {
+                    ask(.frames, "Analysing the frames", for: capture) {
+                        framingStore.startBurstReview(
+                            id: capture.id, urls: model.stackFrames(for: capture),
+                            sourceFolder: model.sourceFolderURL(for: capture))
+                    }
+                }
+            }
+        }
+
+        // Stabilise: the photo is made again from the lined-up frames.
+        if let review, stabilised {
+            LLRow(title: "Stabilised", subtitle: "The photo is made from lined-up frames · crops \(FramingReviewStore.percent(review.plan.cropFraction))") {
+                rowButton("Undo") {
+                    framingStore.withdraw(id: capture.id, sourceFolder: model.sourceFolderURL(for: capture))
+                    if let current = model.capture(id: capture.id) { stackJobs.reconcilePhoto(current, model: model) }
+                }
+            }
+        } else if let review, review.verdict != .inconclusive {
+            LLRow(title: "Stabilise", subtitle: "Makes the photo from lined-up frames · crops \(FramingReviewStore.percent(review.plan.cropFraction))") {
+                rowButton("Stabilise") {
+                    ask(.frames, "Stabilising the photo", for: capture) {
+                        framingStore.stabilise(id: capture.id, sourceFolder: model.sourceFolderURL(for: capture))
+                        if let current = model.capture(id: capture.id) { stackJobs.reconcilePhoto(current, model: model) }
+                    }
+                }
+            }
+        } else {
+            LLRow(title: "Stabilise", subtitle: measuring ? "Waiting for the analysis" : "Analyse the frames first", titleColor: disabledColor) {
+                Text("Stabilise")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(disabledColor)
+            }
+        }
+
+        // The merge: long exposure (the average, moving things blur) or
+        // denoise (the sharpest moment, cleaner). Either is the photo.
+        LLRow(title: "Denoise",
+              subtitle: denoise
+                ? "The sharpest moment, cleaner · moving things freeze"
+                : "Off: a long exposure · moving things blur") {
+            Toggle("Denoise", isOn: Binding(
+                get: { model.capture(id: capture.id)?.photoMerge == StackRecipe.Kind.denoise.rawValue },
+                set: { on in
+                    ask(.frames, on ? "Denoising the photo" : "Making the long exposure", for: capture) {
+                        if let current = model.capture(id: capture.id) {
+                            model.setPhotoMerge(on ? .denoise : nil, for: current)
+                        }
+                    }
+                }))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .tint(LL.accent)
+            .controlSize(.small)
+            .disabled(frames.count < 2 && capture.sourceMediaCount < 2)
+        }
+
+        if let failure = stackJobs.photoFailure(for: capture.id) {
+            LLRow(title: "Couldn\u{2019}t make the photo", subtitle: failure) {
+                rowButton("Try again") {
+                    if let current = model.capture(id: capture.id) { stackJobs.retryPhoto(current, model: model) }
+                }
+            }
+        }
+
+        // Brighten: the frames' light added is N × the average, so on the
+        // stacked photo it is Exposure — set in the grade, undone in Light.
+        LLRow(title: "Brighten",
+              subtitle: stackJobs.note(for: capture.id) ?? "Lifts a dark photo with Exposure, up to the light \(capture.sourceMediaCount) frames hold") {
+            rowButton("Brighten") {
+                if let current = model.capture(id: capture.id) { stackJobs.brightenPhoto(current, model: model) }
+            }
+        }
+
+        stackToolRow(.crowd, for: capture, subtitle: "Keeps what stays put · experimental",
+                     unavailable: crowdUnavailable(for: capture, frames: frames.count))
+    }
+
+    /// Everything the burst's photo is made of, as the project screen sees
+    /// it: a change re-runs `reconcilePhoto` (and the analysis on sight).
+    private func photoRecipeKey(for capture: AppModel.CaptureProject) -> String {
+        guard capture.isPhotoCapture else { return "-" }
+        let review = framingStore.review(for: capture.id)
+        return [
+            framingStore.isLoaded(capture.id) ? "loaded" : "loading",
+            framingStore.isMeasuring(capture.id) ? "measuring" : "",
+            review.map { "\($0.reviewedAt.timeIntervalSince1970)" } ?? "none",
+            review?.stabilisation.map { "\($0.reviewedAt.timeIntervalSince1970)" } ?? "unstabilised",
+            capture.photoMerge ?? "long",
+            "\(capture.quarterTurns ?? 0)",
+            model.stackFrames(for: capture).map(\.lastPathComponent).joined(separator: ","),
+            "\(model.photoRenders(for: capture).map(\.id.uuidString).joined(separator: ","))",
+        ].joined(separator: "|")
+    }
+
+    /// An interval shoot's stacks, beside its framing review: crowd removal
+    /// picks its own window of photos; Brighten adds the first ones.
+    @ViewBuilder private func intervalStackRows(for capture: AppModel.CaptureProject) -> some View {
+        stackToolRow(.crowd, for: capture, subtitle: "Keeps what stays put · experimental",
+                     unavailable: crowdUnavailable(for: capture, frames: model.stackFrames(for: capture).count))
+        stackToolRow(.brighten, for: capture,
+                     subtitle: "Adds the first \(StackJobStore.intervalBrightenFrames) photos\u{2019} light together")
+    }
+
+    /// Why Remove crowd can't run here, or nil when it can.
+    private func crowdUnavailable(for capture: AppModel.CaptureProject, frames: Int) -> String? {
+        if frames < 3 { return "Needs at least three frames on \(PicPlaceController.deviceWord)" }
+        if let span = stackJobs.spans[capture.id], span < CrowdRemoval.minimumSpanSeconds {
+            return "The frames cover \(String(format: span < 10 ? "%.1f" : "%.0f", span)) s — too short for people to move on. Shoot an interval."
+        }
+        return nil
+    }
+
+    /// One stack tool: its button, or its progress and Cancel while it runs.
+    @ViewBuilder private func stackToolRow(
+        _ kind: StackRecipe.Kind, for capture: AppModel.CaptureProject, subtitle: String, unavailable: String? = nil
+    ) -> some View {
+        let title = Self.toolTitle(kind)
+        let disabledColor = Color.secondary.opacity(0.55)
+        if stackJobs.isBusy(kind, for: capture.id) {
+            let running = stackJobs.current.flatMap { $0.captureID == capture.id && $0.kind == kind ? $0 : nil }
+            LLRow(title: title, subtitle: running.map { "Working… \(Int($0.progress * 100))% · keep LetsLapse open" }
+                    ?? "Waiting for the job before it") {
+                HStack(spacing: 10) {
+                    if running != nil { ProgressView().controlSize(.small) }
+                    rowButton("Cancel") { stackJobs.cancel(kind, for: capture.id) }
+                }
+            }
+        } else if let unavailable {
+            LLRow(title: title, subtitle: unavailable, titleColor: disabledColor) {
+                Text("Make")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(disabledColor)
+            }
+        } else {
+            LLRow(title: title, subtitle: stackJobs.failure(kind, for: capture.id) ?? subtitle) {
+                rowButton("Make") {
+                    ask(.frames, title, for: capture) {
+                        if let current = model.capture(id: capture.id) {
+                            stackJobs.start(kind, for: current, model: model)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func toolTitle(_ kind: StackRecipe.Kind) -> String {
+        switch kind {
+        case .denoise: return "Denoise"
+        case .crowd: return "Remove crowd"
+        case .brighten: return "Brighten"
+        case .stabilised: return "Stabilised long exposure"
+        }
+    }
+
+    private func rowButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(LL.accent)
+            .buttonStyle(.plain)
+    }
+
+    private func burstAnalysisSubtitle(review: FramingReview?, measuring: Bool, captureID: UUID) -> String {
+        if measuring, let run = framingStore.run(for: captureID) {
+            return "Lining up frame \(max(1, Int(run.progress * Double(run.total)))) of \(run.total)…"
+        }
+        if let failure = framingStore.failure(for: captureID) { return failure }
+        guard let review else { return "Lines every frame up on the sharpest one" }
+        return FramingReviewStore.burstRowSummary(review)
+    }
+
+    /// The pictures made from the frames: each opens in the photo viewer with
+    /// the project's look, and deletes on its own — the frames stay.
+    @ViewBuilder private func stackResults(for capture: AppModel.CaptureProject) -> some View {
+        let outputs = model.blends(for: capture).filter(\.isStackOutput)
+        if !outputs.isEmpty {
+            LLSectionHeader("Made from the frames · \(outputs.count)")
+                .padding(.top, 6)
+            VStack(spacing: 0) {
+                ForEach(outputs) { blend in
+                    BlendedClipRow(
+                        blend: blend, model: model,
+                        onPlay: { openStack(blend, in: capture) },
+                        onOpen: { openStack(blend, in: capture) })
+                    .contextMenu {
+                        Button {
+                            openStack(blend, in: capture)
+                        } label: {
+                            Label("Open", systemImage: "arrow.up.forward.app")
+                        }
+                        Button(role: .destructive) {
+                            versionPendingDelete = blend
+                        } label: {
+                            Label("Delete", systemImage: "trash")
+                        }
+                    }
+                    .swipeToDelete {
+                        versionPendingDelete = blend
+                    }
+                    if blend.id != outputs.last?.id {
+                        Divider().padding(.leading, 84)
+                    }
+                }
+            }
+            .llCard()
+        }
+    }
+
+    private func openStack(_ blend: AppModel.BlendProject, in capture: AppModel.CaptureProject) {
+        ask(.blend(blend.id), "Opening the picture", for: capture) {
+            previewGradedPhoto(capture, url: model.mediaURL(for: blend))
         }
     }
 
@@ -1616,6 +1892,9 @@ struct ProjectDetailView: View {
     /// The delete warning names the collections that use this clip — deleting
     /// also removes it from them.
     private func deleteVersionMessage(_ blend: AppModel.BlendProject) -> String {
+        if blend.stack != nil {
+            return "This deletes the picture. The frames it was made from stay, and it can be made again."
+        }
         let used = model.collectionsUsing(blendID: blend.id)
         guard !used.isEmpty else {
             return "This permanently deletes the blended clip. The original stays in the project."
@@ -1673,6 +1952,9 @@ private struct ProjectHeroPane: View {
     var badge: String
     /// The resolution/fps pill over the bottom-right, when there is one.
     var formatBadge: String?
+    /// A Photo burst's photo being made again (Stabilise, Denoise): the
+    /// picture underneath stays until the new one lands.
+    var photoStatus: String? = nil
     /// Photo and interval: open the grading viewer on this frame.
     var onOpenViewer: (URL) -> Void
     /// Video: play the original.
@@ -1878,11 +2160,27 @@ private struct ProjectHeroPane: View {
                 .padding(12)
         }
         .overlay(alignment: .bottomTrailing) {
-            if let formatBadge, size.width >= wideBadgeWidth {
+            if let photoStatus, size.width >= narrowBadgeWidth {
+                HStack(spacing: 7) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                    Text(photoStatus)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(.black.opacity(0.5), in: Capsule())
+                .padding(12)
+                .transition(.opacity)
+            } else if let formatBadge, size.width >= wideBadgeWidth {
                 MediaBadge(text: formatBadge)
                     .padding(12)
             }
         }
+        .animation(.easeOut(duration: 0.18), value: photoStatus == nil)
     }
 
     /// A pill is only worth drawing while it fits the picture it labels.

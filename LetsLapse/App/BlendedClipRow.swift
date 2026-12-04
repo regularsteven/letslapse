@@ -1,4 +1,5 @@
 import SwiftUI
+import LetsLapseKit
 
 /// One row in a project's BLENDED CLIPS list: a rendered blend, a stacked
 /// photo/interval image result, or a time-sliced export. Shared by
@@ -96,6 +97,9 @@ struct BlendedClipRow: View {
     // Sliced outputs are named by their recipe (decided 2026-08-28):
     // timeslice-vert-left-segs_24-lag_2, the poster without the lag.
     private var title: String {
+        if let stack = blend.stack {
+            return stack.kind.title
+        }
         if blend.isEditRender {
             var parts = ["Edited clip \(model.editNumber(for: blend))"]
             if let seconds = blend.outputSeconds { parts.append(SpeedMath.clipLength(seconds)) }
@@ -125,6 +129,14 @@ struct BlendedClipRow: View {
 
     private var subtitle: String {
         var parts: [String] = []
+        // A stack says what went in and whether it used the committed
+        // analysis (docs/burst-stacking.md › In the app).
+        if let stack = blend.stack {
+            parts.append("\(stack.frames.count) frames")
+            if stack.analysisReviewedAt != nil { parts.append("stabilised") }
+            parts.append(blend.createdAt.formatted(.relative(presentation: .named)))
+            return parts.joined(separator: " · ")
+        }
         if blend.kind == .video, let fps = blend.outputFPS {
             parts.append("\(fps) fps")
         }

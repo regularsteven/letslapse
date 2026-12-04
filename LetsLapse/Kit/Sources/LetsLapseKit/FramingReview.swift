@@ -45,6 +45,18 @@ public struct FramingReview: Codable, Equatable, Sendable {
         public var dy: Double
         /// Correlation response behind the estimate, 0…1.
         public var confidence: Double
+        /// A burst's analysis only (`FramingReview.burst`): the whole map from
+        /// the reference to this frame — turn, scale and perspective as well
+        /// as the shift `dx`/`dy` repeat — and, when the frame is left out of
+        /// every stack, why ("motion blur", "no registration", …). nil on an
+        /// interval review, which measures shifts alone.
+        public var transform: StackTransform?
+        public var dropReason: String?
+        /// Sharpness against the reference's, on the tiles both showed static.
+        public var relativeSharpness: Double?
+        /// Where this frame and the reference both showed the static scene,
+        /// reference pixels — what exposure matching samples.
+        public var staticRegions: [BurstAlignment.Crop]?
 
         public init(name: String, dx: Double, dy: Double, confidence: Double) {
             self.name = name
@@ -122,6 +134,39 @@ public struct FramingReview: Codable, Equatable, Sendable {
     /// (`FramingLock.load`). nil is none, which every review written before
     /// the record existed is.
     public var quarterTurns: Int?
+    /// Present when the frames are a Photo burst analysed by
+    /// `BurstAlignment` (docs/burst-stacking.md › In the app): the reference
+    /// frame and the crop every frame shares. The same file, the same
+    /// Stabilise commit, the same undo as an interval shoot's review.
+    public var burst: BurstReview? = nil
+
+    /// What a burst's analysis adds to the review.
+    public struct BurstReview: Codable, Equatable, Sendable {
+        public var referenceIndex: Int
+        public var referenceName: String
+        /// The overlap every kept frame covers, reference pixels.
+        public var crop: BurstAlignment.Crop
+        /// Crop area ÷ frame area.
+        public var keptArea: Double
+        public var maxShiftPixels: Double
+        public var maxDegrees: Double
+        public var keptFrames: Int
+        public var measureSeconds: Double
+
+        public init(
+            referenceIndex: Int, referenceName: String, crop: BurstAlignment.Crop, keptArea: Double,
+            maxShiftPixels: Double, maxDegrees: Double, keptFrames: Int, measureSeconds: Double
+        ) {
+            self.referenceIndex = referenceIndex
+            self.referenceName = referenceName
+            self.crop = crop
+            self.keptArea = keptArea
+            self.maxShiftPixels = maxShiftPixels
+            self.maxDegrees = maxDegrees
+            self.keptFrames = keptFrames
+            self.measureSeconds = measureSeconds
+        }
+    }
 
     // MARK: - Analysis thresholds
 

@@ -189,6 +189,71 @@ final class FramingReviewStore: ObservableObject {
         tasks[id] = task
     }
 
+    /// A Photo burst's analysis (docs/burst-stacking.md › In the app): every
+    /// frame lined up on the sharpest — shift, turn, scale, perspective —
+    /// the same `framing.json` an interval review writes, so the Stabilise
+    /// commit and its undo are the interval shoot's own.
+    ///
+    /// `automatic` (the project screen opening on a burst never analysed)
+    /// keeps the analysis in memory: looking at a project is not an edit, so
+    /// nothing is written — or synced — until Stabilise commits it. Pressed
+    /// by hand it is written; and a burst that was stabilised stays
+    /// stabilised, on the new analysis.
+    func startBurstReview(id: UUID, urls: [URL], sourceFolder: URL, automatic: Bool = false) {
+        guard runs[id] == nil, urls.count >= 2 else { return }
+        if automatic, reviews[id] != nil || failures[id] != nil { return }
+        let wasStabilised = reviews[id]?.isStabilised == true
+        tasks[id]?.cancel()
+        failures[id] = nil
+        runs[id] = Run(total: urls.count)
+        let flag = CancelFlag()
+        cancelFlags[id] = flag
+        let tag = id.uuidString.prefix(8)
+        let task = Task { [weak self] in
+            let outcome: Result<FramingReview, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    LLog("framing: analysing \(urls.count) burst frame(s) of \(tag)")
+                    let result = try BurstAlignment.align(
+                        urls: urls,
+                        progress: { fraction in
+                            Task { @MainActor in FramingReviewStore.shared.runs[id]?.progress = fraction }
+                        },
+                        isCancelled: { flag.isCancelled })
+                    let times = CrowdRemoval.captureTimes(urls)
+                    let span = times.flatMap { $0.count >= 2 ? $0.last!.timeIntervalSince($0.first!) : nil }
+                    var review = FramingReview.make(
+                        burst: result, captureSpanSeconds: span,
+                        quarterTurns: ProjectOrientation.shared.turns(for: urls[0]))
+                    // On a whole second, as `framing.json` keeps it: a photo
+                    // rendered on this analysis names it, and must still name
+                    // it once the file is read back.
+                    review.reviewedAt = Date(timeIntervalSince1970: review.reviewedAt.timeIntervalSince1970.rounded(.down))
+                    if wasStabilised { review = review.applyingPlan(at: review.reviewedAt) }
+                    if !automatic { try review.write(inSourceFolder: sourceFolder) }
+                    LLog("framing: burst \(tag)\(automatic ? " (automatic, not written)" : "")\(wasStabilised ? " (stabilisation kept)" : "") — \(result.summary)")
+                    return .success(review)
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            self.runs[id] = nil
+            self.cancelFlags[id] = nil
+            self.tasks[id] = nil
+            switch outcome {
+            case .success(let review):
+                self.reviews[id] = review
+                self.loadedIDs.insert(id)
+                if !automatic { self.onReviewWritten?(id) }
+            case .failure(let error):
+                if !(error is CancellationError) {
+                    self.failures[id] = (error as? LapseError)?.errorDescription ?? error.localizedDescription
+                }
+            }
+        }
+        tasks[id] = task
+    }
+
     func cancel(id: UUID) {
         cancelFlags[id]?.cancel()
     }
@@ -236,6 +301,23 @@ final class FramingReviewStore: ObservableObject {
             return "Framing held within \(String(format: "%.1f", held)) px · \(when)"
         case .inconclusive:
             return "Could not judge the framing · \(when)"
+        }
+    }
+
+    /// A burst analysis's one line: how far the frames moved, what was left
+    /// out, and when.
+    static func burstRowSummary(_ review: FramingReview) -> String {
+        guard let burst = review.burst else { return rowSummary(review) }
+        let when = reviewedWhen(review.reviewedAt)
+        let left = review.frames.filter { $0.dropReason != nil }.count
+        let leftCopy = left > 0 ? " · \(left) left out" : ""
+        switch review.verdict {
+        case .recommended:
+            return "\(burst.keptFrames) frames · moved up to \(String(format: "%.1f", burst.maxShiftPixels)) px, \(String(format: "%.2f", burst.maxDegrees))°\(leftCopy) · \(when)"
+        case .steady:
+            return "\(burst.keptFrames) frames · already steady\(leftCopy) · \(when)"
+        case .inconclusive:
+            return "Too few frames matched to stack · \(when)"
         }
     }
 

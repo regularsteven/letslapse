@@ -68,6 +68,32 @@ USAGE:
       --range A-B           Measure only stills A…B (0-based); printed, not written
       --json PATH           Also write the review here
 
+  lapse align <project|dir|stills…> [--range A-B] [--rigid] [--json PATH]
+                            [--frames-out DIR] [--at X,Y]
+                            Register a burst (or any stills) to its sharpest
+                            frame: per-frame shift, rotation, scale, what was
+                            dropped and why, and the overlap crop
+                            (docs/burst-stacking.md); --frames-out writes each
+                            aligned frame's 100 % crop
+  lapse denoise <project|dir|stills…> --out <file> [--range A-B] [--scale S]
+                            [--exposure E] [--at X,Y] [--method M] [--strength C]
+                            A burst into one crisp still with the noise of many
+                            (robust mean on the aligned frames). Writes the
+                            .dng (raw) or 16-bit .png, a JSON report, a preview,
+                            and reference-vs-stack at 100 % (--at picks the crop)
+  lapse crowd <project|dir|stills…> --out <file> [--frames N] [--anchor 0..1]
+                            [--accept SHARE] [--range A-B] [--exposure E] [--at X,Y]
+                            An interval shoot into one still with the people
+                            removed: the app picks N frames (default 10) in the
+                            shortest span, widens until under SHARE contested
+                            (default 0.005); writes the picture, report, preview
+                            and a contested-pixel map
+  lapse brighten <project|dir|stills…> --out <dir> [--counts 1,3,10,20]
+                            [--scale S] [--exposure E] [--range A-B]
+                            The dark-scene sum experiment: sums of the first N
+                            raw frames, one fixed rendering, histograms and
+                            metrics in report.html / report.json
+
   lapse shapemation stage <scenes-dir> --out <projects-dir> [--link] [--project]
                             Turn every scene folder (found by scene.json) into
                             a project folder: source/frame.jpg (copied, or hard
@@ -1097,6 +1123,49 @@ do {
         try runFraming(
             path: args[0], apply: apply, withdraw: withdraw, force: force, jsonPath: jsonPath,
             scale: scale, workers: workers, range: range)
+
+    case "align":
+        let range = parseRange(takeOption(["--range"]))
+        let jsonPath = takeOption(["--json"])
+        let rigid = takeFlag(["--rigid"])
+        let framesOut = takeOption(["--frames-out"])
+        let centre = parseCentre(takeOption(["--at"]))
+        guard !args.isEmpty else { fail("align needs a project, a folder or stills") }
+        try runAlign(paths: args, range: range, jsonPath: jsonPath, rigid: rigid, framesOut: framesOut, cropCentre: centre)
+
+    case "denoise":
+        guard let out = takeOption(["--out", "-o"]) else { fail("denoise needs --out") }
+        let range = parseRange(takeOption(["--range"]))
+        let scale = Double(takeOption(["--scale"]) ?? "1") ?? 1
+        let exposure = Float(takeOption(["--exposure"]) ?? "1") ?? 1
+        let centre = parseCentre(takeOption(["--at"]))
+        let method = takeOption(["--method"])
+        let strength = takeOption(["--strength"]).flatMap(Double.init)
+        let phone = takeFlag(["--phone"])
+        guard !args.isEmpty else { fail("denoise needs a project, a folder or stills") }
+        try runDenoise(paths: args, range: range, out: out, scale: scale, exposure: exposure, cropCentre: centre, method: method, strength: strength, phone: phone)
+
+    case "crowd":
+        guard let out = takeOption(["--out", "-o"]) else { fail("crowd needs --out") }
+        let range = parseRange(takeOption(["--range"]))
+        let frames = Int(takeOption(["--frames"]) ?? "10") ?? 10
+        let anchor = Double(takeOption(["--anchor"]) ?? "0.5") ?? 0.5
+        let accept = Double(takeOption(["--accept"]) ?? "0.005") ?? 0.005
+        let phone = takeFlag(["--phone"])
+        let exposure = Float(takeOption(["--exposure"]) ?? "1") ?? 1
+        let centre = parseCentre(takeOption(["--at"]))
+        guard !args.isEmpty else { fail("crowd needs a project, a folder or stills") }
+        try runCrowd(paths: args, range: range, out: out, frames: frames, anchor: anchor, accept: accept, exposure: exposure, cropCentre: centre, phone: phone)
+
+    case "brighten":
+        guard let out = takeOption(["--out", "-o"]) else { fail("brighten needs --out <dir>") }
+        let range = parseRange(takeOption(["--range"]))
+        let counts = (takeOption(["--counts"]) ?? "1,3,10,20").split(separator: ",").compactMap { Int($0) }
+        let phone = takeFlag(["--phone"])
+        let scale = Double(takeOption(["--scale"]) ?? "1") ?? 1
+        let exposure = Double(takeOption(["--exposure"]) ?? "1") ?? 1
+        guard !args.isEmpty else { fail("brighten needs a project, a folder or stills") }
+        try runBrighten(paths: args, range: range, out: out, counts: counts, scale: scale, exposure: exposure, phone: phone)
 
     case "shapemation":
         let out = takeOption(["--out", "-o"])

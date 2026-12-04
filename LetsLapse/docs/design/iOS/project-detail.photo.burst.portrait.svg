@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 441 1519" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+  <title>iOS · Project detail (photo) · burst, the photo being made again · portrait</title>
+  <desc>Mirrors App/ProjectDetailView.swift for a Photo-mode burst whose photo is a RECIPE (docs/burst-stacking.md › The photo as a recipe — built; App/BurstStackingJobs.swift StackJobStore): drawn 2026-12-04 code first, after Steven's sign-off on the 18 Pro, from the code and side by side with the iPhone 17 Pro Simulator (iOS 26) in this very state — a burst stabilised, then Denoise switched on, its photo being made again. THE STATE: the burst's photo is what its rows say it is — lined up or not (Stabilise, the interval shoot's own commit in source/framing.json) × long exposure or denoise (the Denoise switch, capture.photoMerge) — and the picture is a cache of that recipe: a blend of role photo (10-bit HEIC at the frames' own size) that heroImageURL prefers, so the hero, Edit, the tiles, Save to Photos, Share and the poster all follow. Nothing of either is the photo as shot (the capture-time stack, never deleted). A change re-makes it on its own: the old picture stays up and the hero carries the progress chip bottom-right — ProgressView .mini in white, 7 pt, then "Denoising 43%" (or "Stabilising 40%"; "Denoising…" with no number while it waits behind another job) in 11.5 semibold white, monospaced digits, padded 11 × 5 on black at 50 % (MediaBadge's capsule), 12 pt in; a photo capture has no format badge, so the seat is free. It goes when the new picture lands. CHROME as project-detail.interval.preview.portrait.svg (the iOS 26 glass discs, the five-tab bar). LAYOUT (narrowBody, VStack spacing 14, padded 16): the hero 361 × 271 for a 4:3 burst (PHOTO badge; the expand circle in the middle and the Edit pill both open the editor, which grades the new picture); MediaResizeHandle; PresetStripSection at full strength (this sample on Original); the photo actions (Save to Photos, LLPrimaryButtonStyle 16 bold on the accent, and Share, white with accent text), 175.5 each, 10 apart, 50 tall; then BURST FRAMES (583.33): Frames behind this photo — Save all to Photos; ANALYSE FRAMES — run by itself the first time the screen opens on a burst with its frames here (0.5 s on the 18 Pro), kept in memory until Stabilise writes it; its subtitle is the analysis (frames · how far they moved · when), "Lining up frame 4 of 10…" with Cancel while it runs, its button "Analyse" before there is one and "Again" after; STABILISED · Undo (before: "Stabilise" / "Makes the photo from lined-up frames · crops 0.6%" / Stabilise — the button asks for the frames first when they are not here; disabled in Color.secondary at 55 % with "Analyse the frames first" or "Waiting for the analysis" while there is none); DENOISE — a Toggle(.switch), .small, tint LL.accent, labels hidden, 62.8 × 27.8 measured: on "The sharpest moment, cleaner · moving things freeze", off "Off: a long exposure · moving things blur"; BRIGHTEN — "Lifts a dark photo with Exposure, up to the light 10 frames hold" · Brighten, which writes the grade's Exposure (the median lifted to middle grey, at most log2 N stops) and then says so in the subtitle: "Exposure +1.50 EV · change it in Edit ▸ Light", "Already bright — Exposure left as it is"; REMOVE CROWD — still an output under MADE FROM THE FRAMES (BlendedClipRow, drawn nowhere yet), greyed for a burst: "The frames cover 1.8 s — too short for people to move on. Shoot an interval." (CrowdRemoval.minimumSpanSeconds = 30); View all frames. A failed photo adds a row under Denoise: "Couldn't make the photo" / the reason / Try again. LLRow: 12 pt padding, a 16 pt title, 11.5 pt subtitle lines 13.9 apart; one subtitle line makes a 59.3 pt row, two 73.2 (measured on the Simulator, whose 402 pt width wraps the same lines); the trailing control centred on the row, 12.5 semibold, 16 pt in. AT REST the frame ends inside the Burst frames card, so the strip under the caption draws the whole section (y 583.33–1061.7, placed with &lt;use&gt;). After it: PICPLACE (components/picplace-status.*), then the management card — unchanged, not drawn. Gone from this card since 2026-12-04: the "Make" rows for Denoise, Brighten and Stabilised long exposure (their outputs on a phone stay listed under MADE FROM THE FRAMES until deleted). Sample data: Steven's "Photo 4. 12. at 09:28" (10 HEIC frames, handheld).</desc>
+  <defs>
+    <clipPath id="screen"><rect x="24" y="24" width="393" height="852" rx="54"/></clipPath>
+    <clipPath id="hero-clip"><rect x="16" y="121" width="361" height="271" rx="18"/></clipPath>
+    <clipPath id="preset-scroll"><rect x="16" y="469" width="361" height="36.33"/></clipPath>
+    <clipPath id="below-fold"><rect x="0" y="583.33" width="393" height="486.4"/></clipPath>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#000" flood-opacity="0.14"/></filter>
+    <filter id="glass" x="-60%" y="-60%" width="220%" height="220%"><feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#000" flood-opacity="0.07"/></filter>
+    <linearGradient id="morning" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B9C3CE"/><stop offset="0.5" stop-color="#9AA3AC"/><stop offset="1" stop-color="#4A4A4E"/></linearGradient>
+  </defs>
+  <style>text{font-family:inherit}.sb{font-weight:600}.b{font-weight:700}</style>
+
+  <rect x="18" y="18" width="405" height="864" rx="60" fill="none" stroke="#3A3A3F" stroke-width="3"/>
+  <g clip-path="url(#screen)">
+    <rect x="24" y="24" width="393" height="852" fill="#F2F2F7"/>
+    <g transform="translate(24,24)">
+
+      <!-- status bar -->
+      <g id="status-bar" fill="#000">
+        <text x="80" y="43" font-size="15" class="sb" text-anchor="middle">9:41</text>
+        <g><rect x="306" y="35" width="3" height="4" rx="1"/><rect x="311" y="33" width="3" height="6" rx="1"/><rect x="316" y="31" width="3" height="8" rx="1"/><rect x="321" y="29" width="3" height="10" rx="1"/></g>
+        <path d="M334 34 a8 8 0 0 1 12 0 M337 37 a4.5 4.5 0 0 1 6 0 M339.5 39.5 l0.5 0.5 0.5 -0.5" stroke="#000" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+        <g><rect x="352" y="30" width="23" height="11" rx="3.5" fill="none" stroke="#000" stroke-opacity="0.4"/><rect x="376" y="33.5" width="2" height="4" rx="1" fill="#000" fill-opacity="0.4"/><rect x="354" y="32" width="15" height="7" rx="2"/></g>
+      </g>
+
+      <!-- iOS 26 inline navigation bar, as project-detail.interval.preview.portrait.svg -->
+      <g id="nav-bar">
+        <g id="nav-back" data-symbol="chevron.backward">
+          <circle cx="38" cy="81" r="22" fill="#FBFBFF" filter="url(#glass)"/>
+          <circle cx="38" cy="81" r="21.7" fill="none" stroke="#FFF" stroke-width="0.6"/>
+          <path d="M40.9 73.1 L32.1 81.33 L40.9 89.57" stroke="#1C1C1E" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        </g>
+        <text x="196.5" y="87.5" font-size="17" class="sb" fill="#000" text-anchor="middle">Photo 4. 12. at 09:28</text>
+        <g id="nav-more" data-symbol="ellipsis.circle">
+          <circle cx="355" cy="81" r="22" fill="#FBFBFF" filter="url(#glass)"/>
+          <circle cx="355" cy="81" r="21.7" fill="none" stroke="#FFF" stroke-width="0.6"/>
+          <circle cx="355" cy="81" r="10" fill="none" stroke="#C36A00" stroke-width="1.8"/>
+          <circle cx="350" cy="81" r="1.5" fill="#C36A00"/><circle cx="355" cy="81" r="1.5" fill="#C36A00"/><circle cx="360" cy="81" r="1.5" fill="#C36A00"/>
+        </g>
+      </g>
+
+      <!-- hero (ProjectHeroPane): the burst's photo — still the stabilised long exposure while the denoised one is
+           made; a 4:3 burst is 361 × 271 at (16, 121), radius 18 -->
+      <g id="grading-card">
+        <g clip-path="url(#hero-clip)">
+          <rect x="16" y="121" width="361" height="271" fill="url(#morning)"/>
+          <rect x="70" y="196" width="58" height="120" fill="#C9B9A4"/>
+          <polygon points="70,196 99,160 128,196" fill="#8E4B36"/>
+          <rect x="94" y="150" width="10" height="16" fill="#A08870"/>
+          <path d="M150 300 Q 210 212 270 300 Q 320 214 377 296 L377 330 L150 330 Z" fill="#5C6670"/>
+          <rect x="16" y="300" width="361" height="92" fill="#38383C"/>
+          <path d="M16 340 L377 316 M16 362 L377 334 M16 384 L377 352" stroke="#6E6E74" stroke-width="1.2"/>
+        </g>
+        <circle cx="196.5" cy="256.5" r="26" fill="#000" opacity="0.45"/>
+        <g data-symbol="arrow.up.left.and.arrow.down.right" stroke="#FFF" stroke-width="2.2" fill="none" stroke-linecap="round">
+          <path d="M188 248.5 l-5 -5 m0 5.5 v-5.5 h5.5 M205 265.5 l5 5 m0 -5.5 v5.5 h-5.5"/>
+        </g>
+        <!-- identity badge: originalBadge → "PHOTO" (a photo capture carries no format badge) -->
+        <rect x="28" y="133" width="63.4" height="23.67" rx="11.83" fill="#000" opacity="0.5"/>
+        <text x="59.7" y="148.9" font-size="11.5" class="sb" fill="#FFF" text-anchor="middle">PHOTO</text>
+        <g id="edit-pill">
+          <rect x="28" y="351.33" width="72" height="28.67" rx="14.33" fill="#000" opacity="0.45"/>
+          <g data-symbol="slider.horizontal.3" stroke="#FFF" stroke-width="1.4" stroke-linecap="round" fill="none">
+            <path d="M42.3 361.5 H48.7 M52.5 361.5 H53.7 M42.3 365.4 H43.9 M47.7 365.4 H53.7 M42.3 369.3 H48.7 M52.5 369.3 H53.7"/>
+            <circle cx="50.6" cy="361.5" r="1.9"/>
+            <circle cx="45.8" cy="365.4" r="1.9"/>
+            <circle cx="50.6" cy="369.3" r="1.9"/>
+          </g>
+          <text x="64.8" y="370" font-size="12.5" class="sb" fill="#FFF">Edit</text>
+        </g>
+        <!-- THE PHOTO BEING MADE AGAIN (ProjectHeroPane.photoStatus): bottom-right, 12 pt in; ProgressView .mini in
+             white, 7 pt, the verb and the job's whole percent in 11.5 semibold white; padded 11 × 5 on black at 50 % -->
+        <g id="photo-status-chip">
+          <rect x="236.8" y="356.33" width="128.2" height="23.67" rx="11.83" fill="#000" opacity="0.5"/>
+          <g data-symbol="ProgressView" stroke="#FFF" stroke-width="1.6" stroke-linecap="round">
+            <line x1="254.60" y1="365.00" x2="254.60" y2="361.90" stroke-opacity="0.25"/>
+            <line x1="256.86" y1="365.94" x2="259.05" y2="363.75" stroke-opacity="0.36"/>
+            <line x1="257.80" y1="368.20" x2="260.90" y2="368.20" stroke-opacity="0.46"/>
+            <line x1="256.86" y1="370.46" x2="259.05" y2="372.65" stroke-opacity="0.57"/>
+            <line x1="254.60" y1="371.40" x2="254.60" y2="374.50" stroke-opacity="0.68"/>
+            <line x1="252.34" y1="370.46" x2="250.15" y2="372.65" stroke-opacity="0.79"/>
+            <line x1="251.40" y1="368.20" x2="248.30" y2="368.20" stroke-opacity="0.89"/>
+            <line x1="252.34" y1="365.94" x2="250.15" y2="363.75" stroke-opacity="1.00"/>
+          </g>
+          <text x="268.4" y="372.3" font-size="11.5" class="sb" fill="#FFF">Denoising 43%</text>
+        </g>
+      </g>
+
+      <rect id="resize-handle" x="178.5" y="403.5" width="36" height="5" rx="2.5" fill="#3C3C43" fill-opacity="0.21"/>
+
+      <!-- PresetStripSection (434), at full strength: the burst's frames are here -->
+      <g id="preset-section">
+        <g id="preset-state-row">
+          <text x="16" y="451.3" font-size="13" class="sb" fill="#6D6D72">Preset</text>
+          <rect x="65" y="434" width="68" height="25" rx="12.5" fill="#000" fill-opacity="0.08"/>
+          <text x="99" y="451" font-size="12.5" class="sb" fill="#6D6D72" text-anchor="middle">Original</text>
+        </g>
+        <g id="preset-strip" clip-path="url(#preset-scroll)">
+          <rect x="18" y="471" width="76" height="32.33" rx="16.17" fill="#FFF"/>
+          <text x="56" y="492" font-size="13.5" class="sb" fill="#000" text-anchor="middle">Natural</text>
+          <rect x="102" y="471" width="77.33" height="32.33" rx="16.17" fill="#FFF"/>
+          <text x="140.67" y="492" font-size="13.5" class="sb" fill="#000" text-anchor="middle">Cinema</text>
+          <rect x="187.33" y="471" width="66" height="32.33" rx="16.17" fill="#FFF"/>
+          <text x="220.33" y="492" font-size="13.5" class="sb" fill="#000" text-anchor="middle">Matte</text>
+          <rect x="261.33" y="471" width="60.67" height="32.33" rx="16.17" fill="#FFF"/>
+          <text x="291.67" y="492" font-size="13.5" class="sb" fill="#000" text-anchor="middle">Vivid</text>
+          <rect x="330" y="471" width="78.4" height="32.33" rx="16.17" fill="#C36A00"/>
+          <text x="369.2" y="492" font-size="13.5" class="sb" fill="#FFF" text-anchor="middle">Original</text>
+        </g>
+      </g>
+
+      <!-- photo actions (519.33) -->
+      <g id="photo-actions">
+        <rect x="16" y="519.33" width="175.5" height="50" rx="14" fill="#C36A00"/>
+        <text x="103.75" y="550" font-size="16" class="b" fill="#FFF" text-anchor="middle">Save to Photos</text>
+        <rect x="201.5" y="519.33" width="175.5" height="50" rx="14" fill="#FFF" filter="url(#soft)"/>
+        <text x="289.25" y="550" font-size="16" class="b" fill="#C36A00" text-anchor="middle">Share</text>
+      </g>
+
+      <!-- BURST FRAMES (583.33): the photo's recipe. LLRow rows; the Denoise switch is the one control that isn't a
+           text button -->
+      <g id="burst-section">
+        <text x="20" y="596" font-size="13" class="sb" fill="#6D6D72" letter-spacing="0.5">BURST FRAMES</text>
+        <g id="burst-card">
+          <rect x="16" y="607.0" width="361" height="454.7" rx="16" fill="#FFF" filter="url(#soft)"/>
+          <g id="row-frames">
+            <text x="32" y="634.2" font-size="16" fill="#000">Frames behind this photo</text>
+            <text x="32" y="651.2" font-size="11.5" fill="#6D6D72">10 frames</text>
+            <text x="361" y="641.3" font-size="12.5" class="sb" fill="#C36A00" text-anchor="end">Save all to Photos</text>
+          </g>
+          <g id="row-analyse">
+            <text x="32" y="693.5" font-size="16" fill="#000">Analyse frames</text>
+            <text x="32" y="710.5" font-size="11.5" fill="#6D6D72">10 frames · moved up to 19.6 px, 0.15° · today</text>
+            <text x="361" y="700.6" font-size="12.5" class="sb" fill="#C36A00" text-anchor="end">Again</text>
+          </g>
+          <g id="row-stabilised">
+            <text x="32" y="752.8" font-size="16" fill="#000">Stabilised</text>
+            <text x="32" y="769.8" font-size="11.5" fill="#6D6D72">The photo is made from lined-up frames ·</text>
+            <text x="32" y="783.7" font-size="11.5" fill="#6D6D72">crops 0.6%</text>
+            <text x="361" y="766.8" font-size="12.5" class="sb" fill="#C36A00" text-anchor="end">Undo</text>
+          </g>
+          <g id="row-denoise">
+            <text x="32" y="826.0" font-size="16" fill="#000">Denoise</text>
+            <text x="32" y="843.0" font-size="11.5" fill="#6D6D72">The sharpest moment, cleaner · moving</text>
+            <text x="32" y="856.9" font-size="11.5" fill="#6D6D72">things freeze</text>
+            <!-- Toggle(.switch), .small, tint LL.accent — on. iOS 26 draws it 62.8 × 27.8 (measured), its trailing edge 16 pt in -->
+            <g data-symbol="switch">
+              <rect x="298.2" y="821.5" width="62.8" height="27.8" rx="13.9" fill="#C36A00"/>
+              <rect x="322.6" y="823.7" width="36.2" height="23.4" rx="11.7" fill="#FFF"/>
+            </g>
+          </g>
+          <g id="row-brighten">
+            <text x="32" y="899.2" font-size="16" fill="#000">Brighten</text>
+            <text x="32" y="916.2" font-size="11.5" fill="#6D6D72">Lifts a dark photo with Exposure, up to the</text>
+            <text x="32" y="930.1" font-size="11.5" fill="#6D6D72">light 10 frames hold</text>
+            <text x="361" y="913.2" font-size="12.5" class="sb" fill="#C36A00" text-anchor="end">Brighten</text>
+          </g>
+          <g id="row-remove-crowd">
+            <text x="32" y="972.4" font-size="16" fill="#BFBFC1">Remove crowd</text>
+            <text x="32" y="989.4" font-size="11.5" fill="#6D6D72">The frames cover 1.8 s — too short for people to</text>
+            <text x="32" y="1003.3" font-size="11.5" fill="#6D6D72">move on. Shoot an interval.</text>
+            <text x="361" y="986.5" font-size="12.5" class="sb" fill="#BFBFC1" text-anchor="end">Make</text>
+          </g>
+          <line x1="32" y1="666.3" x2="377" y2="666.3" stroke="#000" stroke-opacity="0.08"/>
+          <line x1="32" y1="725.6" x2="377" y2="725.6" stroke="#000" stroke-opacity="0.08"/>
+          <line x1="32" y1="798.8" x2="377" y2="798.8" stroke="#000" stroke-opacity="0.08"/>
+          <line x1="32" y1="872.0" x2="377" y2="872.0" stroke="#000" stroke-opacity="0.08"/>
+          <line x1="32" y1="945.2" x2="377" y2="945.2" stroke="#000" stroke-opacity="0.08"/>
+          <line x1="32" y1="1018.4" x2="377" y2="1018.4" stroke="#000" stroke-opacity="0.08"/>
+          <g id="row-view-all">
+            <text x="32" y="1045.8" font-size="16" fill="#000">View all frames</text>
+            <path d="M354.75 1035.07 L360.05 1040.27 L354.75 1045.47" stroke="#C4C4C6" stroke-width="1.9" fill="none" stroke-linecap="round" stroke-linejoin="round" data-symbol="chevron.right"/>
+          </g>
+        </g>
+      </g>
+      <!-- PICPLACE follows at 1075.7, then the management card — unchanged, below the fold -->
+
+      <g id="tab-bar">
+        <rect x="17.5" y="755" width="358" height="57" rx="28.5" fill="#FBFBFD" opacity="0.96" filter="url(#soft)"/>
+        <rect x="17.5" y="755" width="358" height="57" rx="28.5" fill="none" stroke="#000" stroke-opacity="0.08"/>
+        <g id="tab-create" fill="none" stroke="#8E8E93">
+          <g transform="translate(56.5 776) scale(0.7727) translate(-11 -11)"><circle cx="11" cy="11" r="8" stroke-width="2.2" data-symbol="record.circle"/><circle cx="11" cy="11" r="3.4" fill="#8E8E93" stroke="none"/></g>
+          <text x="56.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Create</text>
+        </g>
+        <g id="tab-gallery" fill="none" stroke="#8E8E93">
+          <g transform="translate(126.5 776) scale(0.7727) translate(-11 -11)"><rect x="3" y="5.5" width="14" height="10" rx="2" stroke-width="2.2" transform="rotate(-6 10 10.5)" data-symbol="photo.on.rectangle.angled"/><rect x="6" y="8" width="14" height="10" rx="2" stroke-width="2.2" transform="rotate(4 13 13)"/></g>
+          <text x="126.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Gallery</text>
+        </g>
+        <rect x="163.5" y="761" width="66" height="45" rx="22.5" fill="#C36A00" opacity="0.12"/>
+        <g id="tab-projects" fill="none" stroke="#C36A00">
+          <g transform="translate(196.5 776) scale(0.7727) translate(-11 -11)"><rect x="4" y="3.5" width="14" height="10" rx="2" stroke-width="2.2" data-symbol="square.stack"/><path d="M5.5 16 h11 M7.5 19 h7" stroke-width="2.2" stroke-linecap="round"/></g>
+          <text x="196.5" y="800" font-size="10.5" class="sb" fill="#C36A00" stroke="none" text-anchor="middle">Projects</text>
+        </g>
+        <g id="tab-collections" fill="none" stroke="#8E8E93">
+          <g transform="translate(266.5 776) scale(0.7727) translate(-11 -11)"><rect x="4" y="3.5" width="14" height="10" rx="2" stroke-width="2.2" data-symbol="film.stack"/><path d="M7 4.5 v8 M15 4.5 v8" stroke-width="1.38" opacity="0.7"/><path d="M5.5 16 h11 M7.5 19 h7" stroke-width="2.2" stroke-linecap="round"/></g>
+          <text x="266.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Collections</text>
+        </g>
+        <g id="tab-settings" fill="none" stroke="#8E8E93">
+          <g transform="translate(336.5 776) scale(0.7727) translate(-11 -11)"><path d="M3.5 6.5 h15 M3.5 11 h15 M3.5 15.5 h15" stroke-width="2.48" stroke-linecap="round" data-symbol="line.3.horizontal"/></g>
+          <text x="336.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Settings</text>
+        </g>
+      </g>
+
+
+      <!-- hardware -->
+      <rect x="134.5" y="11" width="124" height="36" rx="18" fill="#000"/>
+      <rect x="129.5" y="839" width="134" height="5" rx="2.5" fill="#000" opacity="0.35"/>
+    </g>
+  </g>
+
+  <text x="220.5" y="906" text-anchor="middle" font-size="13" class="sb" fill="#3A3A3F">iOS · Project detail (photo) · burst, the photo being made again · portrait · 393×852 pt</text>
+  <text x="220.5" y="924" text-anchor="middle" font-size="11" fill="#8A8A90">mirrors App/ProjectDetailView.swift — ProjectHeroPane (photoStatus) · PresetStripSection ·</text>
+  <text x="220.5" y="939" text-anchor="middle" font-size="11" fill="#8A8A90">photoActions · originalsSection → burstRows · App/BurstStackingJobs.swift (StackJobStore)</text>
+
+  <text x="220.5" y="983" text-anchor="middle" font-size="12" class="sb" fill="#3A3A3F">Below the fold — the same scroll content, y 583.33–1061.7</text>
+  <text x="220.5" y="998" text-anchor="middle" font-size="11" fill="#8A8A90">the whole Burst frames section: the photo's recipe, row by row</text>
+  <g id="below-the-fold" transform="translate(24,425.67)">
+    <g clip-path="url(#below-fold)">
+      <rect x="0" y="583.33" width="393" height="486.4" fill="#F2F2F7"/>
+      <use href="#burst-section"/>
+    </g>
+    <rect x="0" y="583.33" width="393" height="486.4" fill="none" stroke="#AEAEB2" stroke-width="1" stroke-dasharray="4 3"/>
+  </g>
+</svg>

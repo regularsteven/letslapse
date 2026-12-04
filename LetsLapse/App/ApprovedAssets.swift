@@ -35,6 +35,29 @@ enum BlendRole: String {
     case edit
     /// An approved Photo capture's full-size finished picture.
     case picture
+    /// A Photo burst's denoise blend (App/BurstStackingJobs.swift) — listed
+    /// as an image output, like the long exposure beside it.
+    case denoise
+    /// An interval shoot's crowd-removed still — listed as an image output.
+    case crowd
+    /// The frames' light added together.
+    case brighten
+    /// The long exposure again, on stabilised frames.
+    case stabilised
+    /// A Photo burst's photo rendered from its recipe — stabilised and/or
+    /// denoised (`CaptureProject.photoMerge`). Never listed: it IS the
+    /// photo (`AppModel.heroImageURL`).
+    case photo
+
+    /// The role a stack of `kind` is stored under.
+    init(stack kind: StackRecipe.Kind) {
+        switch kind {
+        case .denoise: self = .denoise
+        case .crowd: self = .crowd
+        case .brighten: self = .brighten
+        case .stabilised: self = .stabilised
+        }
+    }
 }
 
 extension AppModel.BlendProject {
@@ -42,6 +65,13 @@ extension AppModel.BlendProject {
     var isEditRender: Bool { role == BlendRole.edit.rawValue }
     /// The render behind a Photo capture's approval — never listed.
     var isApprovedPicture: Bool { role == BlendRole.picture.rawValue }
+    /// A Photo burst's photo, rendered from its recipe — never listed.
+    var isPhotoRender: Bool { role == BlendRole.photo.rawValue }
+    /// Made from the project's frames by the stacking tools — listed with
+    /// the tools, never chosen as the photo, never a blended clip.
+    var isStackOutput: Bool {
+        stack != nil || [BlendRole.denoise, .crowd, .brighten, .stabilised].map(\.rawValue).contains(role ?? "")
+    }
     var isApproved: Bool { approvedAt != nil }
 }
 

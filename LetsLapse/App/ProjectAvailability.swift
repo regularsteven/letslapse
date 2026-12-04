@@ -186,6 +186,7 @@ extension AppModel {
         let folder = projectFolderURL(for: capture)
         let frame = (capture.sourceFileNames.first { !$0.hasSuffix(".json") }).map { folder.appendingPathComponent($0) }
         var token = photoGrade(for: capture).proxyToken + (frame.map { ProjectOrientation.shared.keySuffix(for: $0) } ?? "")
+            + photoRenderTokenSuffix(for: capture)
         #if DEBUG
         // `LL_RENDITIONS_SALT=<s>`: every working copy reads stale under a
         // new name — the bench for a re-render and `replaces`.

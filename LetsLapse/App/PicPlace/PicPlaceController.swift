@@ -2501,6 +2501,7 @@ final class PicPlaceController: ObservableObject {
         return model.photoGrade(for: capture).cacheToken
             + (source.map { ProjectOrientation.shared.keySuffix(for: $0) } ?? "")
             + overlays
+            + model.photoRenderTokenSuffix(for: capture)
     }
 
     /// The id of the working copy PicPlace's row names when it is not the

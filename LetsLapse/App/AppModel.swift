@@ -361,6 +361,13 @@ final class AppModel: ObservableObject {
         /// is. A different fingerprint means the picture was edited since
         /// and the render is due again.
         var approvedToken: String?
+        /// A Photo burst's photo as a recipe (docs/burst-stacking.md › The
+        /// photo as a recipe): how its frames merge — `denoise` (the
+        /// sharpest moment, cleaner) or nil, the long exposure. Whether the
+        /// frames are lined up first is `source/framing.json`'s Stabilise
+        /// commit. The picture the two make is a blend of role `photo`
+        /// (`photoRender(for:)`); with neither, the photo is as shot.
+        var photoMerge: String?
 
         /// A Scanner shoot, said outright by the project itself. The stored
         /// field first; the display string second, which catches every Scanner
@@ -585,6 +592,11 @@ final class AppModel: ObservableObject {
         ///   no list, picker or holdings line ever shows it.
         /// Absent on every blend.
         var role: String?
+        /// A picture made from the project's frames — denoised, crowd
+        /// removed, brightened, a stabilised long exposure — and how
+        /// (`StackRecipe`, docs/burst-stacking.md › In the app). The file is
+        /// a cache of this recipe; nil on every other output.
+        var stack: StackRecipe?
         /// Approved (2026-11-05): a person has cleared this output for use
         /// downstream — see `CaptureProject.approvedAt`. Its file is
         /// `outputFileName`.
@@ -1549,7 +1561,15 @@ final class AppModel: ObservableObject {
         // without a file, and handing it out drew a broken tile where the
         // poster should stand in (`thumbnailURL`) and opened the editor on
         // nothing. One stat.
-        if let blend = blends(for: capture).first(where: { $0.kind == .image }),
+        // The photo's own render first — stabilised, denoised — when this
+        // device holds it (docs/burst-stacking.md › The photo as a recipe).
+        if let render = photoRender(for: capture) {
+            let url = mediaURL(for: render)
+            if FileManager.default.fileExists(atPath: url.path) { return url }
+        }
+        // Never another stack made from the frames: those are listed beside
+        // the photo, and making one must not silently replace it.
+        if let blend = blends(for: capture).first(where: { $0.kind == .image && !$0.isStackOutput }),
            FileManager.default.fileExists(atPath: mediaURL(for: blend).path) {
             return mediaURL(for: blend)
         }

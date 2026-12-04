@@ -831,7 +831,7 @@ struct ContentView: View {
         // LL_PROBE_FORMATS is in this list for a different reason than the
         // rest: the probe drives its own capture session, and the camera the
         // launch would otherwise open owns the device while it does.
-        let hookKeys = ["LL_TAB", "LL_OPEN", "LL_SEED", "LL_DETAIL", "LL_PUSH", "LL_CAPTURE", "LL_AUTO", "LL_COLLECTIONS", "LL_ADJUST", "LL_REFRAME", "LL_GUIDED", "LL_PROBE_FORMATS", "LL_SECTIONS", "LL_VIEWER", "LL_KEYFRAMES", "LL_PROJECT_SCANNER", "LL_TRANSFER", "LL_TRANSFER_PAIR", "LL_TRANSFER_LIST", "LL_TIMESLICE", "LL_SCANS", "LL_SCANS_EMPTY", "LL_SCANS_DETAIL", "LL_SCANS_CORRECTED", "LL_SCANS_AUTOCORRECT", "LL_SCANS_DELETED", "LL_SCANS_DOCS", "LL_SCANS_EXPORT", "LL_LAYOUT", "LL_EDITOR", "LL_RAIL", "LL_MASK", "LL_IMPORT_STILLS", "LL_IMPORT_VIDEO", "LL_IMPORT_ARCHIVE", "LL_GALLERY_DROP", "LL_OPEN_FILES", "LL_IMPORT_LIBRARY", "LL_SEED_PHOTOS_PAIR", "LL_EXPORT_ARCHIVE", "LL_APPLY_PRESET", "LL_ROTATE", "LL_DELETE", "LL_LADDERS", "LL_TEXT", "LL_RUNINFO", "LL_RUNDIM", "LL_DNGPROBE", "LL_DNGARCHIVE", "LL_LIGHTROOM", "LL_MIXER", "LL_PRESETS", "LL_AUTOAPPLY", "LL_REGISTER", "LL_SHAPEMATION", "LL_BOARD", "LL_SHAPES", "LL_SHAPES_SCOPE", "LL_SHAPES_MODE", "LL_SHAPES_RUN", "LL_PADS", "LL_SELECT", "LL_PANEL", "LL_AUTORENAME", "LL_DRAG", "LL_KEY", "LL_PICPLACE", "LL_PICPLACE_TOKENS", "LL_PICPLACE_SERVER", "LL_DROP_SOURCES", "LL_PREVIEW_PROMPT", "LL_ITEM", "LL_CONTINUED_PROBE", "LL_PILL_SHEET", "LL_BLEND_RESUME", "LL_BLEND_CANT_RESUME", "LL_RENDITIONS", "LL_APPROVE", "LL_APPROVED", "LL_RENDER_EDITS", "LL_INFO"]
+        let hookKeys = ["LL_TAB", "LL_OPEN", "LL_SEED", "LL_DETAIL", "LL_PUSH", "LL_CAPTURE", "LL_AUTO", "LL_COLLECTIONS", "LL_ADJUST", "LL_REFRAME", "LL_GUIDED", "LL_PROBE_FORMATS", "LL_SECTIONS", "LL_VIEWER", "LL_KEYFRAMES", "LL_PROJECT_SCANNER", "LL_TRANSFER", "LL_TRANSFER_PAIR", "LL_TRANSFER_LIST", "LL_TIMESLICE", "LL_SCANS", "LL_SCANS_EMPTY", "LL_SCANS_DETAIL", "LL_SCANS_CORRECTED", "LL_SCANS_AUTOCORRECT", "LL_SCANS_DELETED", "LL_SCANS_DOCS", "LL_SCANS_EXPORT", "LL_LAYOUT", "LL_EDITOR", "LL_RAIL", "LL_MASK", "LL_IMPORT_STILLS", "LL_IMPORT_VIDEO", "LL_IMPORT_ARCHIVE", "LL_GALLERY_DROP", "LL_OPEN_FILES", "LL_IMPORT_LIBRARY", "LL_SEED_PHOTOS_PAIR", "LL_EXPORT_ARCHIVE", "LL_APPLY_PRESET", "LL_ROTATE", "LL_DELETE", "LL_LADDERS", "LL_TEXT", "LL_RUNINFO", "LL_RUNDIM", "LL_DNGPROBE", "LL_DNGARCHIVE", "LL_LIGHTROOM", "LL_MIXER", "LL_PRESETS", "LL_AUTOAPPLY", "LL_REGISTER", "LL_SHAPEMATION", "LL_BOARD", "LL_SHAPES", "LL_SHAPES_SCOPE", "LL_SHAPES_MODE", "LL_SHAPES_RUN", "LL_PADS", "LL_SELECT", "LL_PANEL", "LL_AUTORENAME", "LL_DRAG", "LL_KEY", "LL_PICPLACE", "LL_PICPLACE_TOKENS", "LL_PICPLACE_SERVER", "LL_DROP_SOURCES", "LL_PREVIEW_PROMPT", "LL_ITEM", "LL_CONTINUED_PROBE", "LL_PILL_SHEET", "LL_BLEND_RESUME", "LL_BLEND_CANT_RESUME", "LL_RENDITIONS", "LL_APPROVE", "LL_APPROVED", "LL_RENDER_EDITS", "LL_INFO", "LL_STACK"]
         if hookKeys.contains(where: { environment[$0] != nil }) { return false }
         #endif
         guard selectedTab == .create, model.stage == .home else { return false }
@@ -1363,6 +1363,38 @@ struct ContentView: View {
                     : UUID(uuidString: which).flatMap { id in model.capture(id: id) }
                 guard let capture else { LLog("LL_RENDER_EDITS: no such project \(which)"); return }
                 model.renderEdits(for: capture)
+            }
+        }
+        // LL_STACK=<latest|uuid>:<analyse|stabilise|undo|denoise|longexposure|brighten|crowd|report>[:<counts>][@<seconds>][;…]
+        // — the Burst frames rows without a finger (docs/burst-stacking.md
+        // › The photo as a recipe), two seconds after launch (or that many):
+        // `analyse` writes the analysis (`framing.json`), `stabilise` and
+        // `undo` commit and withdraw it, `denoise` and `longexposure` set
+        // the photo's merge — each re-makes the photo itself (a blend of
+        // role `photo`, which the hero and the editor show); `brighten` on a
+        // burst writes the grade's Exposure (an interval's makes an output),
+        // `crowd` makes an output; `report` writes the dark-scene
+        // experiment's report to Logs/brightening/ (counts e.g. 3,10,20).
+        // The log's `framing:` / `stack:` / `crowd:` / `brighten:` lines say
+        // what came of each. Pair with `LL_DETAIL` and `LL_SCROLL=burst` to
+        // watch the rows and the hero.
+        if let raw = environment["LL_STACK"], !raw.isEmpty {
+            for entry in raw.split(separator: ";") {
+                let timed = entry.split(separator: "@")
+                let delay = timed.count > 1 ? Double(timed[1]) ?? 2 : 2
+                let parts = timed[0].split(separator: ":").map(String.init)
+                guard parts.count >= 2, let job = AppModel.StackJob(rawValue: parts[1]) else {
+                    LLog("LL_STACK: expected <project>:<analyse|stabilise|undo|denoise|longexposure|brighten|crowd|report>[:counts][@seconds], got \(entry)")
+                    continue
+                }
+                let counts = parts.count > 2 ? parts[2].split(separator: ",").compactMap { Int($0) } : nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    let capture = parts[0] == "latest"
+                        ? model.newestCapture()
+                        : UUID(uuidString: parts[0]).flatMap { id in model.capture(id: id) }
+                    guard let capture else { LLog("LL_STACK: no such project \(parts[0])"); return }
+                    model.runStackJob(job, for: capture, counts: counts)
+                }
             }
         }
         // LL_APPROVE=<latest|uuid>:<source|newest|blend uuid>[:off][@<seconds>][;…]

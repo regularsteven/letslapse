@@ -95,7 +95,7 @@ final class ProjectStore: @unchecked Sendable {
     /// for the project's picture (`allBlends(for:)` has it).
     func blends(for id: UUID) -> [AppModel.BlendProject] {
         (document(id: id)?.blends ?? [])
-            .filter { $0.deletedAt == nil && !$0.isApprovedPicture }
+            .filter { $0.deletedAt == nil && !$0.isApprovedPicture && !$0.isPhotoRender }
             .sorted { $0.createdAt > $1.createdAt }
     }
 

@@ -11,6 +11,45 @@ live inline.
 
 ## Open
 
+### Burst stacking — engines built 2026-11-21, corrected 2026-11-24, in the app 2026-12-04 (code first), what is left
+
+**Detail and the corrections to the first report:**
+[burst-stacking.md](burst-stacking.md). Committed 2026-12-04. Alignment and the denoise
+blend work on the one handheld burst tried; **crowd removal does not work yet**;
+brightening is linear at last (it wasn't: `shadowBias`) and waits on its test
+shoot. The iOS app builds with it; nothing has run on a device. Left:
+
+- D0, the device bench (hooks build, throwaway library, `LL_STACK=latest:denoise`).
+- D1 Photo mode's *Denoise* (design-first), D2 raw bursts, D3 stacking while
+  shooting — the plan is in the doc.
+- Crowd removal rework: contested is driven by moving light, the 0.5 %
+  acceptance was never met, and people were left as ghosts.
+- Test shoots: brightening (1 s, ISO ~400, DNG, ~30 frames), a 20-minute crowd,
+  a handheld 12 MP raw burst.
+- `shadowBias` in the app's own raw decodes — unmeasured (the doc, *Owed*).
+- Phone D0 ran 2026-12-04 (the doc's table), raw-size fix confirmed on the
+  18 Pro the same day. *Review photos* sizes frames from the same ImageIO
+  header, which on iOS gives a DNG's preview size: its crop figures on DNG
+  shoots may be wrong on a phone — check before trusting.
+- In the app (Steven, 2026-12-04, **code first — his call**): built, Simulator
+  verified, phone install owed (doc, *In the app — built*). The burst photo's
+  mirror is drawn (below); the interval Originals specs are still owed. Not built yet: the project
+  look on result thumbnails, "Use as the photo", out-of-date marking and
+  Render again, `FramingLock` applying a burst's full transform to the long
+  exposure/poster/View all frames, Denoise on interval shoots.
+- Stack outputs no longer become the project's photo (`heroImageURL` skips
+  them) and are listed under *Made from the frames*, not Blended clips.
+- **The photo as a recipe — built 2026-12-04, Simulator-verified** (doc
+  section *The photo as a recipe — built*): Stabilise and the Denoise switch
+  re-make the burst's own photo (a `role photo` 10-bit HEIC the hero, Edit,
+  tiles, poster follow), Analyse runs on sight, Brighten is the grade's
+  Exposure. Signed off on the 18 Pro and mirrored
+  (`iOS/project-detail.photo.burst.portrait.svg`), committed. Left: the old
+  test outputs on his phone (delete if he wants them gone); the base
+  `project-detail.photo.portrait.svg` chrome is still ⚠️.
+- The bench library (`stack-bench`) is in the 18 Pro's Libraries list; remove
+  it when done (`LL_LIBRARY=remove:stack-bench`).
+
 ### Approved assets and Render Edits — built and mirrored 2026-11-06, what is left
 
 **Detail:** [approved-assets.md](approved-assets.md) · **Server side:**
