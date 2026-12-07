@@ -1690,6 +1690,26 @@ final class CameraController: NSObject, ObservableObject {
         }
     }
 
+    /// Takes a closing preview layer off the session on the session queue —
+    /// behind any `stop()` already queued there — and keeps the layer alive
+    /// until then, so its last release never touches the session. Detaching it
+    /// on the main thread can deadlock on the Mac: a `stopRunning()` in flight
+    /// holds the session's lock while the movie output waits on the main
+    /// thread, and a preview layer freed on the main thread (inside the Core
+    /// Animation commit that removes the capture screen) takes that same lock
+    /// to leave the session. That is the hang of 2026-12-07, after Stop ended
+    /// an Interval shoot and its finish closed the capture screen.
+    func detachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
+        sessionQueue.async {
+            LLog("preview layer: detached from the session")
+            // A layer change off the main thread needs its own transaction.
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.session = nil
+            CATransaction.commit()
+        }
+    }
+
     /// Resume the session after an interruption ends or the app returns to the
     /// foreground, as long as the capture screen still wants it running.
     private func resumeIfNeeded(_ trigger: String) {
