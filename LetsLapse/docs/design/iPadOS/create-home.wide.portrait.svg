@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 868 1268" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial, sans-serif">
+  <title>iPadOS · Create (tab home) · wide · portrait</title>
+  <desc>Mirrors App/CreateView.swift in its WIDE dress (#45, 2026-12-10, code first, mirrored the same day): isWide = horizontalSizeClass == .regular, so it covers every iPad orientation, Split View panes that stay regular, and the iPhone Duo's INNER display open (951×669 landscape / 669×951 portrait, both regular-regular). The Duo's outer display folded is compact and keeps ../iOS/create-home.portrait.svg; the Mac is not wide here (isWide is iOS-only). Two changes, nothing else moves. (1) effectColumns: the effect cards are FOUR flexible GridItems a row (spacing 12) instead of the phone's two — 188 pt each on this 820 pt canvas; EffectCard(isWide: true) lets the subtitle take a THIRD line (lineLimit 3, minHeight 44) because the narrower card otherwise cut "Interval photos into a timelapse, or one long exposure" to an ellipsis — seen on the Duo's inner display before the fix. Art stays 86 pt tall; the title is 14.5 bold, the subtitle 11.5 secondary. (2) sourceRows: the one source card becomes TWO llCards side by side, HStack(alignment: .top, spacing: 12), each maxWidth .infinity — makeRows on the left (Record now, Import a video, Import photos…, Import a LetsLapse project…: the rows that START something) and manageRows on the right (Interval ladders, Manage presets, Create Shape-mation: the rows that MANAGE something). Rows are SourceRow: 30 pt icon tile radius 8, 16 pt label (Record now semibold), chevron.right; padded 16 / 13, so 56 pt a row, rowDivider inset 58 between rows. The right card ends three rows down; the space under it is empty by design. Landscape is the same layout reflowed wider (no file, per the README). The floating tab bar is unchanged — the system vertical bar is a separate question, see #45 Screen 5 and LL_SYSTEM_TABS. Verified on the iPad Air 13-inch (M4) iOS 27.2 simulator and the iPhone Duo simulator (open portrait + landscape, closed) with LL_TAB=create; this file is carried to the folder's 820×1180 canvas.</desc>
+  <defs>
+    <clipPath id="screen"><rect x="24" y="24" width="820" height="1180" rx="18"/></clipPath>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%"><feDropShadow dx="0" dy="8" stdDeviation="7" flood-color="#000" flood-opacity="0.14"/></filter>
+    <linearGradient id="art1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#293B52"/><stop offset="0.5" stop-color="#6B8FBF"/><stop offset="1" stop-color="#293B52"/></linearGradient>
+    <linearGradient id="art2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#121C2B"/><stop offset="1" stop-color="#26406B"/></linearGradient>
+    <linearGradient id="art3" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#54331C"/><stop offset="0.45" stop-color="#C98C4F"/><stop offset="0.7" stop-color="#F0C794"/><stop offset="1" stop-color="#54331C"/></linearGradient>
+    <linearGradient id="art4" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E8E3DB"/><stop offset="1" stop-color="#DBD6C9"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#A1C7FF" stop-opacity="0.55"/><stop offset="1" stop-color="#A1C7FF" stop-opacity="0"/></radialGradient>
+  </defs>
+  <style>text{font-family:inherit}.sb{font-weight:600}.b{font-weight:700}</style>
+
+  <rect x="18" y="18" width="832" height="1192" rx="24" fill="none" stroke="#3A3A3F" stroke-width="3"/>
+  <g clip-path="url(#screen)">
+    <rect x="24" y="24" width="820" height="1180" fill="#F2F2F7"/>
+    <g transform="translate(24,24)">
+
+      <!-- status bar -->
+      <g id="status-bar" fill="#000">
+        <text x="20" y="17" font-size="13" class="sb">9:41</text>
+        <text x="54" y="17" font-size="13" class="sb">Thu 10 Dec</text>
+        <path d="M748 13 a7 7 0 0 1 10.5 0 M750.6 15.6 a3.6 3.6 0 0 1 5.3 0" stroke="#000" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+        <rect x="766" y="8" width="23" height="11" rx="3.5" fill="none" stroke="#000" stroke-opacity="0.4"/><rect x="790" y="11.5" width="2" height="4" rx="1" fill="#000" fill-opacity="0.4"/><rect x="768" y="10" width="19" height="7" rx="2"/>
+      </g>
+
+      <!-- header -->
+      <text x="20" y="74" font-size="34" class="b" fill="#000">Create</text>
+      <text x="20" y="96" font-size="13.5" fill="#6D6D72">What do you want to make?</text>
+
+      <!-- effect cards: four a row (effectColumns, isWide) -->
+      <g id="effect-cards">
+        <g id="card-smooth-timelapse">
+          <rect x="16" y="112" width="188" height="186" rx="18" fill="#FFF" filter="url(#soft)"/>
+          <rect x="30" y="126" width="160" height="86" rx="12" fill="url(#art1)"/>
+          <rect x="30" y="162" width="160" height="3" fill="#FFF" opacity="0.6"/>
+          <rect x="30" y="170" width="160" height="2" fill="#FFDB96" opacity="0.6"/>
+          <text x="30" y="236" font-size="14.5" class="b" fill="#000">Smooth timelapse</text>
+          <text x="30" y="252" font-size="11.5" fill="#6D6D72">Hours become seconds,</text>
+          <text x="30" y="266" font-size="11.5" fill="#6D6D72">motion melts into streaks</text>
+        </g>
+        <g id="card-long-exposure">
+          <rect x="216" y="112" width="188" height="186" rx="18" fill="#FFF" filter="url(#soft)"/>
+          <rect x="230" y="126" width="160" height="86" rx="12" fill="url(#art2)"/>
+          <ellipse cx="310" cy="154" rx="45" ry="20" fill="url(#glow)"/>
+          <text x="230" y="236" font-size="14.5" class="b" fill="#000">Long exposure</text>
+          <text x="230" y="252" font-size="11.5" fill="#6D6D72">Interval photos into a</text>
+          <text x="230" y="266" font-size="11.5" fill="#6D6D72">timelapse, or one long</text>
+          <text x="230" y="280" font-size="11.5" fill="#6D6D72">exposure</text>
+        </g>
+        <g id="card-speed-ramp">
+          <rect x="416" y="112" width="188" height="186" rx="18" fill="#FFF" filter="url(#soft)"/>
+          <rect x="430" y="126" width="160" height="86" rx="12" fill="url(#art3)"/>
+          <text x="430" y="236" font-size="14.5" class="b" fill="#000">Speed ramp</text>
+          <text x="430" y="252" font-size="11.5" fill="#6D6D72">Speed rises or falls</text>
+          <text x="430" y="266" font-size="11.5" fill="#6D6D72">across the clip</text>
+        </g>
+        <g id="card-custom-blend">
+          <rect x="616" y="112" width="188" height="186" rx="18" fill="#FFF" filter="url(#soft)"/>
+          <rect x="630" y="126" width="160" height="86" rx="12" fill="url(#art4)"/>
+          <g data-symbol="slider.horizontal.3" stroke="#8A8578" stroke-width="2" stroke-linecap="round"><path d="M692 159 h36 M692 169 h36 M692 179 h36"/><circle cx="702" cy="159" r="3.5" fill="#8A8578" stroke="none"/><circle cx="718" cy="169" r="3.5" fill="#8A8578" stroke="none"/><circle cx="708" cy="179" r="3.5" fill="#8A8578" stroke="none"/></g>
+          <text x="630" y="236" font-size="14.5" class="b" fill="#000">Custom blend</text>
+          <text x="630" y="252" font-size="11.5" fill="#6D6D72">Every dial, no presets</text>
+        </g>
+      </g>
+
+      <!-- source rows: two cards side by side (sourceRows, isWide) -->
+      <g id="source-rows">
+        <g id="make-rows">
+          <rect x="16" y="314" width="388" height="227" rx="18" fill="#FFF" filter="url(#soft)"/>
+          <g id="row-record-now">
+            <rect x="32" y="327" width="30" height="30" rx="8" fill="#C36A00"/>
+            <circle cx="47" cy="342" r="8" fill="none" stroke="#FFF" stroke-width="1.8" data-symbol="record.circle"/><circle cx="47" cy="342" r="3.4" fill="#FFF"/>
+            <text x="74" y="347.5" font-size="16" class="sb" fill="#000">Record now</text>
+            <path d="M382 335 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+          <line x1="74" y1="370.5" x2="404" y2="370.5" stroke="#000" stroke-opacity="0.08"/>
+          <g id="row-import-video">
+            <rect x="32" y="384" width="30" height="30" rx="8" fill="#5980A8"/>
+            <g data-symbol="film" stroke="#FFF" stroke-width="1.6" fill="none"><rect x="40" y="392" width="14" height="14" rx="2"/><path d="M43.5 392 v14 M50.5 392 v14 M40 399 h14"/></g>
+            <text x="74" y="404.5" font-size="16" fill="#000">Import a video</text>
+            <path d="M382 392 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+          <line x1="74" y1="427.5" x2="404" y2="427.5" stroke="#000" stroke-opacity="0.08"/>
+          <g id="row-import-photos">
+            <rect x="32" y="441" width="30" height="30" rx="8" fill="#7A6B9C"/>
+            <g data-symbol="photo.stack" stroke="#FFF" stroke-width="1.6" fill="none"><rect x="40" y="450" width="13" height="10" rx="2"/><path d="M42 447.5 h11.5 a2 2 0 0 1 2 2 V457"/></g>
+            <text x="74" y="461.5" font-size="16" fill="#000">Import photos…</text>
+            <path d="M382 449 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+          <line x1="74" y1="484.5" x2="404" y2="484.5" stroke="#000" stroke-opacity="0.08"/>
+          <g id="row-import-project">
+            <rect x="32" y="498" width="30" height="30" rx="8" fill="#8F7352"/>
+            <g data-symbol="shippingbox" stroke="#FFF" stroke-width="1.6" fill="none" stroke-linejoin="round"><path d="M47 504 l8 4 v8 l-8 4 -8 -4 v-8 z M39 508 l8 4 8 -4 M47 512 v8"/></g>
+            <text x="74" y="518.5" font-size="16" fill="#000">Import a LetsLapse project…</text>
+            <path d="M382 506 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+        </g>
+        <g id="manage-rows">
+          <rect x="416" y="314" width="388" height="170" rx="18" fill="#FFF" filter="url(#soft)"/>
+          <g id="row-interval-ladders">
+            <rect x="432" y="327" width="30" height="30" rx="8" fill="#8A4A00"/>
+            <g data-symbol="sunset.fill" fill="#FFF" stroke="#FFF" stroke-width="1.3" stroke-linecap="round"><path d="M441 345 a6 6 0 0 1 12 0 z" stroke="none"/><path d="M438 345 h18 M440.5 348.5 h13 M447 334.5 v3 M440.5 337.5 l2 2 M453.5 337.5 l-2 2"/></g>
+            <text x="474" y="347.5" font-size="16" fill="#000">Interval ladders</text>
+            <path d="M782 335 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+          <line x1="474" y1="370.5" x2="804" y2="370.5" stroke="#000" stroke-opacity="0.08"/>
+          <g id="row-manage-presets">
+            <rect x="432" y="384" width="30" height="30" rx="8" fill="#3F7D6E"/>
+            <g data-symbol="camera.filters" fill="none" stroke="#FFF" stroke-width="1.6"><circle cx="447" cy="395.5" r="5"/><circle cx="443" cy="402" r="5"/><circle cx="451" cy="402" r="5"/></g>
+            <text x="474" y="404.5" font-size="16" fill="#000">Manage presets</text>
+            <path d="M782 392 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+          <line x1="474" y1="427.5" x2="804" y2="427.5" stroke="#000" stroke-opacity="0.08"/>
+          <g id="row-shapemation">
+            <rect x="432" y="441" width="30" height="30" rx="8" fill="#6E5AC8"/>
+            <g data-symbol="square.dashed.inset.filled" fill="none" stroke="#FFF" stroke-width="1.6"><rect x="439.5" y="448.5" width="15" height="15" rx="3"/><circle cx="447" cy="456" r="3.6"/></g>
+            <text x="474" y="461.5" font-size="16" fill="#000">Create Shape-mation</text>
+            <path d="M782 449 l6 7 -6 7" stroke="#C6C6CB" stroke-width="2.2" fill="none" stroke-linecap="round" data-symbol="chevron.right"/>
+          </g>
+        </g>
+      </g>
+
+      <!-- floating tab bar (Create selected) — unchanged; the iOS bar's geometry, centred -->
+      <g id="tab-bar" transform="translate(213.5 336)">
+        <rect x="17.5" y="755" width="358" height="57" rx="28.5" fill="#FBFBFD" opacity="0.96" filter="url(#soft)"/>
+        <rect x="17.5" y="755" width="358" height="57" rx="28.5" fill="none" stroke="#000" stroke-opacity="0.08"/>
+        <rect x="23.5" y="761" width="66" height="45" rx="22.5" fill="#C36A00" opacity="0.12"/>
+        <g id="tab-create" fill="none" stroke="#C36A00">
+          <g transform="translate(56.5 776) scale(0.7727) translate(-11 -11)"><circle cx="11" cy="11" r="8" stroke-width="2.2" data-symbol="record.circle"/><circle cx="11" cy="11" r="3.4" fill="#C36A00" stroke="none"/></g>
+          <text x="56.5" y="800" font-size="10.5" class="sb" fill="#C36A00" stroke="none" text-anchor="middle">Create</text>
+        </g>
+        <g id="tab-gallery" fill="none" stroke="#8E8E93">
+          <g transform="translate(126.5 776) scale(0.7727) translate(-11 -11)"><rect x="3" y="5.5" width="14" height="10" rx="2" stroke-width="2.2" transform="rotate(-6 10 10.5)" data-symbol="photo.on.rectangle.angled"/><rect x="6" y="8" width="14" height="10" rx="2" stroke-width="2.2" transform="rotate(4 13 13)"/></g>
+          <text x="126.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Gallery</text>
+        </g>
+        <g id="tab-projects" fill="none" stroke="#8E8E93">
+          <g transform="translate(196.5 776) scale(0.7727) translate(-11 -11)"><rect x="4" y="3.5" width="14" height="10" rx="2" stroke-width="2.2" data-symbol="square.stack"/><path d="M5.5 16 h11 M7.5 19 h7" stroke-width="2.2" stroke-linecap="round"/></g>
+          <text x="196.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Projects</text>
+        </g>
+        <g id="tab-collections" fill="none" stroke="#8E8E93">
+          <g transform="translate(266.5 776) scale(0.7727) translate(-11 -11)"><rect x="4" y="3.5" width="14" height="10" rx="2" stroke-width="2.2" data-symbol="film.stack"/><path d="M7 4.5 v8 M15 4.5 v8" stroke-width="1.38" opacity="0.7"/><path d="M5.5 16 h11 M7.5 19 h7" stroke-width="2.2" stroke-linecap="round"/></g>
+          <text x="266.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Collections</text>
+        </g>
+        <g id="tab-settings" fill="none" stroke="#8E8E93">
+          <g transform="translate(336.5 776) scale(0.7727) translate(-11 -11)"><path d="M3.5 6.5 h15 M3.5 11 h15 M3.5 15.5 h15" stroke-width="2.48" stroke-linecap="round" data-symbol="line.3.horizontal"/></g>
+          <text x="336.5" y="800" font-size="10.5" class="sb" fill="#8E8E93" stroke="none" text-anchor="middle">Settings</text>
+        </g>
+      </g>
+
+      <!-- hardware -->
+      <rect x="305.0" y="1166" width="210" height="5" rx="2.5" fill="#000" opacity="0.35"/>
+    </g>
+  </g>
+
+  <text x="434.0" y="1234" text-anchor="middle" font-size="13" class="sb" fill="#3A3A3F">iPadOS · Create (tab home) · wide · portrait · 820×1180 pt</text>
+  <text x="434.0" y="1252" text-anchor="middle" font-size="11" fill="#8A8A90">mirrors App/CreateView.swift (#45) — four EffectCards a row · makeRows | manageRows side by side · also the iPhone Duo's inner display · landscape reflows</text>
+</svg>

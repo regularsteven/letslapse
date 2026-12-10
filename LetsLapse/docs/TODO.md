@@ -11,6 +11,54 @@ live inline.
 
 ## Open
 
+### Wide layout (#45) — owed after the field test: delete the floating editor, decide the Duo tab bar and the Gallery pinch
+
+**Raised:** 2026-12-10 (Readia backlog #45, iPhone Duo + iPad wide layout; shipped
+to `ios-app` the same day in its own branch) · **Size:** small (deletion) + two
+discussions · owner: `App/PhotoViewerView.swift`, `App/VideoEditorView.swift`,
+`App/LetsLapseApp.swift`, `App/GalleryGridContent.swift`, `docs/design/iPadOS/`
+
+#45 moved every regular-height iOS editor (iPad either way, the Duo's inner
+display) to the phone layout and kept the iPad's floating card in the code, dead,
+so a field test could still compare. Once Steven signs the change off:
+
+- **Delete `EditorLayout.floating`** and everything only it reaches —
+  `floatingEditorBody`, `floatingPictureFrame`, `floatingFootRow`,
+  `floatingPanel`, the `.floating` panel/pill styles in `PhotoAdjustmentsPanel`,
+  `EditorGroupBar(.padPill)`, `PresetTile(.padGrid)` — in both editors, plus
+  `EditorPreviewPage`'s `.floating` case and `floatingBody` (it follows the
+  editors' rule since #45), and the six superseded
+  `docs/design/iPadOS/project-photo.viewer.*.landscape.svg` files (four editor,
+  two preview page) and their INDEX rows. Build iOS and macOS after; the Mac
+  never used it.
+- **Screen 5 — the main tabs in the Duo's system toolbar area.** Feasible with
+  the system mechanism: the DEBUG probe `LL_SYSTEM_TABS=1` shows SwiftUI's own
+  `TabView` bar (the floating bar hidden) and iOS flows it into the Duo's
+  vertical bar by itself — trailing edge on the inner display in landscape, top
+  edge in portrait, trailing on the outer display upright. The compromises the
+  item said to raise rather than build around: **labels are dropped (icons
+  only) in every posture**, and on the **folded screen held sideways only four
+  tabs fit before a "…" overflow**. Two smaller facts: the system bar shows
+  every `Tab`, so Scans' conditional visibility would need a hidden-tab rule
+  there too; and adoption should key on the trait (`UITraitCollection`
+  `verticalBarEdge`), not the device model, which also keeps iPad and other
+  iPhones on the floating bar as the item asks. Decide, then either build it
+  or retire the probe.
+- **Screen 2 — Gallery pinch.** Already there: `GalleryGridContent` steps
+  2…6 columns on a `MagnificationGesture`'s end, one step per pinch, one global
+  `gallery.columnCount`. Discussion points before any build: widen the range
+  (to 8–10, as the item suggests), step live during the pinch rather than on
+  its end, per-orientation / per-size-class memory (the open question), what
+  tiles drop at density (the kind chip and badges — `GalleryTile` already
+  knows its size), `MagnificationGesture` is deprecated for `MagnifyGesture`,
+  and the gesture sits on the ScrollView, so a simultaneous-gesture check is
+  owed on device.
+- **Resizability leftovers outside #45's screens** (found by the same sweep):
+  `ScanDetailView` sizes from `UIScreen.main.bounds`, and `ShootScreenDimmer` /
+  `CaptureStandby` read and write `UIScreen.main.brightness` — on the Duo, which
+  of two displays that is needs a device answer. Size from the view's geometry
+  and the scene's screen instead.
+
 ### Burst stacking — engines built 2026-11-21, corrected 2026-11-24, in the app 2026-12-04 (code first), what is left
 
 **Detail and the corrections to the first report:**

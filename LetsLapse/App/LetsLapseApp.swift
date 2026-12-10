@@ -489,7 +489,7 @@ struct ContentView: View {
             // throughout — switching away parks the flow, switching back
             // resumes it.
             #if os(iOS)
-            if model.stage == .home {
+            if model.stage == .home, !SystemTabBarProbe.isOn {
                 VStack {
                     Spacer()
                     FloatingTabBar(
@@ -2081,13 +2081,30 @@ struct ContentView: View {
     }
 }
 
+/// `LL_SYSTEM_TABS=1` (DEBUG) — the #45 Screen 5 feasibility probe: the
+/// system tab bar the root `TabView` already owns is shown instead of the
+/// floating pill, so a device with a system vertical bar (the iPhone Duo,
+/// iOS 27.1 — `UITraitCollection.verticalBarEdge`) shows what the system
+/// does with our six tabs there. The pill is hand-drawn, so the system can
+/// never move it into that bar; only `UITabBarController`'s own bar flows
+/// in. A probe, not a layout: nothing else adapts to the system bar.
+enum SystemTabBarProbe {
+    static let isOn: Bool = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["LL_SYSTEM_TABS"] == "1"
+        #else
+        return false
+        #endif
+    }()
+}
+
 private extension View {
     /// iOS hides the system tab bar in favor of the floating pill;
     /// macOS keeps its native tab styling.
     @ViewBuilder
     func hiddenSystemTabBar() -> some View {
         #if os(iOS)
-        toolbar(.hidden, for: .tabBar)
+        toolbar(SystemTabBarProbe.isOn ? .visible : .hidden, for: .tabBar)
         #else
         self
         #endif
