@@ -54,6 +54,11 @@ struct ProjectThumbnailView: View {
     /// the picture. False: it fills whatever frame the caller set, cutting
     /// the picture to it (every grid tile).
     var fitsPicture = false
+    /// With `fitsPicture`: the tallest the picture may stand. It narrows
+    /// rather than crops, so the picture stays whole — the Gallery's drawer
+    /// (#45), where the column's full width would stand a portrait taller
+    /// than the drawer. Nil: the height follows the width, as before.
+    var maxFittedHeight: CGFloat? = nil
     @State private var thumbnail: Image?
     /// Which asset `thumbnail` belongs to, so a reload for the *same* asset can
     /// keep the current image on screen while it runs.
@@ -108,9 +113,11 @@ struct ProjectThumbnailView: View {
     /// for a picture nothing has drawn yet, until its own load lands.
     @ViewBuilder private var slot: some View {
         if fitsPicture {
+            let aspect = cache.aspect(for: url) ?? 4 / 3
             Rectangle()
                 .fill(.quaternary)
-                .aspectRatio(cache.aspect(for: url) ?? 4 / 3, contentMode: .fit)
+                .aspectRatio(aspect, contentMode: .fit)
+                .frame(maxWidth: maxFittedHeight.map { $0 * aspect })
         } else {
             Rectangle()
                 .fill(.quaternary)

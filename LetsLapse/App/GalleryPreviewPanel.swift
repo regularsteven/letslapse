@@ -67,6 +67,9 @@ struct GalleryPreviewPanel: View {
     var onNewClip: () -> Void
     var onDelete: () -> Void
     var style: Style = .pane
+    /// The tallest the pane's picture may stand — set by the Gallery's
+    /// drawer (#45), half a screen tall, so the title and Open stay in it.
+    var pictureMaxHeight: CGFloat? = nil
 
     // Async loads
     @State private var storageBytes: Int64?
@@ -262,7 +265,8 @@ struct GalleryPreviewPanel: View {
         let grade = model.photoGrade(for: capture)
         return ProjectThumbnailView(
             url: thumbnailURL, kind: mediaKind, cornerRadius: 10,
-            grade: grade.isIdentity ? nil : grade, fitsPicture: true)
+            grade: grade.isIdentity ? nil : grade, fitsPicture: true,
+            maxFittedHeight: pictureMaxHeight)
             .frame(maxWidth: .infinity)
             .onTapGesture {
                 let url = capture.isPhotoCapture
