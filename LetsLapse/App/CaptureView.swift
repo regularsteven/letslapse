@@ -247,7 +247,29 @@ struct CaptureView: View {
     @State private var showPsychoNotice = false
     private static let psychoNoticeShownKey = "letslapse.capture.psychoNoticeShown"
     private let captureIntervalOptions: [Double] = [0.5, 1.0, 2.0, 3.0, 5.0, 10.0]
-    @State private var orientation = currentCaptureOrientation()
+    /// The coordinator's preview angle for the Level (#44), nil while the
+    /// tracker is on its no-camera fallback. It says which way this display's
+    /// upright lies in the camera's — and Core Motion's — frame, which the
+    /// scene's interface orientation does not on the Duo's inner screen.
+    private var levelPreviewAngle: CGFloat? {
+        #if os(iOS)
+        camera.rotationIsCoordinated ? camera.rotationAngles.preview : nil
+        #else
+        nil
+        #endif
+    }
+
+    /// The pose the preview is drawn in: the rotation coordinator's preview
+    /// angle for this display (#44) — the letterbox's shape, the scanner
+    /// quad's and the shapes overlay's pose. The Mac keeps the read-out
+    /// itself.
+    private var orientation: AVCaptureVideoOrientation {
+        #if os(iOS)
+        camera.rotationAngles.previewPose
+        #else
+        .landscapeRight
+        #endif
+    }
     @State private var now = Date()
     @State private var framingStartedAt = Date()
     @State private var showFormatSheet = false
@@ -878,23 +900,19 @@ struct CaptureView: View {
             }))
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-            // Refresh the orientation the grid overlay sizes against, and nudge
-            // a re-render so the preview re-reads its window orientation.
-            let device = UIDevice.current.orientation
-            let next = currentCaptureOrientation()
-            LLog("orientationNotif device=\(device.rawValue) computed=\(next.rawValue) (was \(orientation.rawValue))")
-            orientation = next
-            // Capture tagging follows the physical pose (system-camera
-            // behavior, correct even under rotation lock). Cache-only — the
-            // heavy connection/stabilization pass mid-session stalled the
-            // source (a7bab45); capture runs re-assert connections at start.
-            if let physical = effectiveCaptureOrientation(device: device) {
-                camera.updateCaptureOrientation(physical)
-            }
+            // The rotation coordinator tracks both angles by itself; this only
+            // matters before it exists (no device yet), when the tracker's
+            // fallback has nothing else to notice a turn by.
+            LLog("orientationNotif device=\(UIDevice.current.orientation.rawValue) \(camera.rotationAngles.logLine)")
+            camera.rotation.refresh()
+        }
+        .onChange(of: camera.rotationAngles.capture) { _ in
             // Auto shape mode measures in the pose the still will be tagged
-            // with — this one, not the interface's, which stays put under
-            // rotation lock while the tag turns. Same reason the Scanner's
-            // quad is detected at the capture pose.
+            // with — the capture angle, not the preview's, which stays put
+            // under rotation lock while the tag turns. Same reason the
+            // Scanner's quad is detected at the capture pose. Capture tagging
+            // itself is cache-only mid-session — the heavy connection pass
+            // stalled the source (a7bab45); runs turn connections at start.
             liveShapes.setCaptureOrientation(camera.currentCaptureOrientation)
         }
         .onChange(of: camera.isRecording) { isRecording in
@@ -1243,18 +1261,15 @@ struct CaptureView: View {
                 autoApply: context)
         }
         revalidateSafeDepth()
-        orientation = currentCaptureOrientation()
         #if os(iOS)
-        // Deliver orientation-change notifications so the grid overlay's aspect
-        // stays correct, the preview gets nudged to re-read its window
-        // orientation, and capture tagging can follow the physical pose.
+        // Keep the device's orientation stream running for the rotation
+        // tracker's fallback (and the coordinator's own motion reading).
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        // Seed capture orientation from the physical pose when it's already
-        // known (correct under rotation lock), else the interface. Safe to run
-        // the full connection + stabilization pass here — capture hasn't
-        // started; later rotations only refresh the cache.
-        let captureSeed = effectiveCaptureOrientation(device: UIDevice.current.orientation) ?? orientation
-        camera.setVideoOrientation(captureSeed)
+        // Turn the outputs to the coordinator's capture angle (from gravity,
+        // so right under rotation lock). Safe to run the full connection +
+        // stabilization pass here — capture hasn't started; later rotations
+        // only move the cached angle.
+        camera.prepareOutputRotation()
         #endif
         // A scheduled shoot that is still a long way off gets a cold screen:
         // no session, no preview, no power. Everything above this line has
@@ -2101,7 +2116,7 @@ struct CaptureView: View {
                         )
                 }
                 if gridOverlay == .level {
-                    LevelIndicatorOverlay()
+                    LevelIndicatorOverlay(coordinatedPreviewAngle: levelPreviewAngle)
                         .frame(width: fitted.width, height: fitted.height)
                         .frame(
                             maxWidth: .infinity,
@@ -6612,12 +6627,26 @@ private struct RuleOfThirdsGrid: View {
 /// moved when a rotation rebuilt the layout, which read as "the level does not
 /// update when the screen turns". Now every tick asks, and `LevelIndicatorBar`
 /// redraws because its input changed.
+///
+/// **The interface's quarter turn is taken in the camera's frame (#44).**
+/// `HorizonLevel` measures the hold from gravity in the device's own frame and
+/// draws against the interface's turn, so the two must be counted from the
+/// same upright. The scene's `interfaceOrientation` is counted from its own
+/// display's, which on the iPhone Duo's inner screen is a quarter turn from
+/// the device's: the reference lay across the horizon there. While a rotation
+/// coordinator answers, its preview angle — the turn that stands the picture
+/// upright on this display — gives the interface's turn in the camera's frame
+/// instead; on an ordinary phone the two agree. Without one (no camera yet,
+/// the Simulator) the scene is asked live, as before.
 private struct LevelIndicatorOverlay: View {
+    /// The rotation coordinator's preview angle, nil while there is none.
+    var coordinatedPreviewAngle: CGFloat? = nil
+
     var body: some View {
         #if os(iOS)
         TimelineView(.periodic(from: .now, by: LevelSensor.updateInterval)) { _ in
             LevelIndicatorBar(level: LevelSensor.shared.level(
-                interfaceQuarterTurns: Self.quarterTurns(currentInterfaceOrientation())
+                interfaceQuarterTurns: interfaceQuarterTurns
             ))
         }
         .allowsHitTesting(false)
@@ -6632,6 +6661,18 @@ private struct LevelIndicatorOverlay: View {
     /// side (see `HorizonLevel`). Asked live on every tick rather than taken
     /// from the screen's `orientation` state, so the level is right from the
     /// first frame of a landscape launch and through a turn.
+    /// The interface's clockwise quarter turns, counted in the camera's frame
+    /// when a coordinator answers (see the type's note). Its preview angle is
+    /// 90° for an upright portrait interface and a quarter more for each
+    /// clockwise turn, the same table `CaptureRotation.fallbackPreviewAngle`
+    /// writes for an ordinary phone.
+    private var interfaceQuarterTurns: Int {
+        if let angle = coordinatedPreviewAngle {
+            return QuarterTurns.normalized(Int(((angle - 90) / 90).rounded()))
+        }
+        return Self.quarterTurns(currentInterfaceOrientation())
+    }
+
     private static func quarterTurns(_ orientation: UIInterfaceOrientation) -> Int {
         switch orientation {
         case .landscapeLeft: return 1
@@ -7582,9 +7623,31 @@ struct CameraPreview: UIViewRepresentable {
         var reapplyOrientation: (() -> Void)?
         private var sessionStartObserver: NSObjectProtocol?
 
+        /// The preview changed window or shape — first attach, the scene
+        /// moving to another display, or the Duo folding/unfolding (which, in
+        /// the Simulator, resizes the same window from 466×678 to 951×669
+        /// with no window move and no device-orientation notification). The
+        /// rotation coordinator is bound to the display it was made on, so it
+        /// is rebuilt rather than reapplied.
+        var windowChanged: (() -> Void)?
+        private var lastLaidOutSize: CGSize = .zero
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             if window != nil {
+                windowChanged?()
+                reapplyOrientation?()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard window != nil, bounds.size != lastLaidOutSize else { return }
+            let first = lastLaidOutSize == .zero
+            lastLaidOutSize = bounds.size
+            // The first layout follows didMoveToWindow, which already rebuilt.
+            if !first {
+                windowChanged?()
                 reapplyOrientation?()
             }
         }
@@ -7626,6 +7689,7 @@ struct CameraPreview: UIViewRepresentable {
             guard let view else { return }
             applyOrientation(to: view, from: "reapply")
         }
+        view.windowChanged = { [weak camera] in camera?.rotation.previewLayerMoved() }
         view.observeSessionStart(of: session)
         applyOrientation(to: view, from: "makeUIView")
         return view
@@ -7645,32 +7709,31 @@ struct CameraPreview: UIViewRepresentable {
         applyOrientation(to: uiView, from: "updateUIView")
     }
 
-    /// Rotate only the preview connection to match the current interface
-    /// orientation. Because the whole UI rotates with the device, `updateUIView`
-    /// runs in step with every rotation, so the preview turns with the layout —
-    /// no `UIDevice` motion notifications, no lag. The view's window scene is
-    /// authoritative once it's on screen; before then (`makeUIView`) we fall
-    /// back to the orientation the view was created with, which is already
-    /// correct on a direct landscape launch. `PreviewView.reapplyOrientation`
-    /// re-runs this on window attach and on session start, because the
-    /// connection this rotates does not exist until the session's async
-    /// configuration finishes — without that, a first open in landscape kept
-    /// the connection at its portrait default until the device was rotated.
+    /// Turn only the preview connection, to the rotation coordinator's
+    /// preview angle — the angle that stands the picture upright on the
+    /// display this layer is actually on (#44). The interface-orientation
+    /// table this replaced was an iPhone's: on the Duo's inner screen it put
+    /// the picture a quarter turn off, so tilting the phone up moved the
+    /// picture left. `PreviewView.reapplyOrientation` re-runs this on window
+    /// attach and on session start, because the connection this turns does not
+    /// exist until the session's async configuration finishes — without that,
+    /// a first open in landscape kept the connection at its default until the
+    /// device was rotated. The coordinator re-applies it itself on every
+    /// rotation.
     ///
     /// This deliberately does NOT touch the session's capture outputs or
     /// stabilization — reconfiguring those on the live session mid-rotation was
-    /// stalling the capture source. Recording/photo orientation is set at
+    /// stalling the capture source. Recording/photo rotation is set at
     /// capture start instead (see `startNextSegment` / `startInterval`).
     private func applyOrientation(to view: PreviewView, from caller: String) {
-        let interface = view.window?.windowScene?.interfaceOrientation
-        let target = interface.map(effectiveCaptureOrientation(interface:)) ?? orientation
+        // Re-reads (coordinator or fallback) and turns the connection.
+        camera.rotation.refresh()
         let connection = view.previewLayer.connection
-        LLog("applyOrientation(\(caller)) inWindow=\(view.window != nil) interface=\(interface?.rawValue ?? -1) device=\(UIDevice.current.orientation.rawValue) target=\(target.rawValue) conn=\(connection != nil) supported=\(connection?.isVideoOrientationSupported == true) current=\(connection?.videoOrientation.rawValue ?? -1)")
-        if let connection,
-           connection.isVideoOrientationSupported,
-           connection.videoOrientation != target {
-            connection.videoOrientation = target
-        }
+        let scene = view.window?.windowScene?.effectiveGeometry.interfaceOrientation
+        LLog("applyOrientation(\(caller)) inWindow=\(view.window != nil)"
+            + " \(camera.rotation.angles.logLine) coordinated=\(camera.rotation.isCoordinated)"
+            + " scene=\(scene?.rawValue ?? -1) layer=\(Int(view.bounds.width))×\(Int(view.bounds.height))"
+            + " conn=\(CaptureRotation.describe(connection))")
     }
 }
 #else
