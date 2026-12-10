@@ -35,7 +35,18 @@ final class ExactFrameLoader: ObservableObject {
             let image = TurnedMedia.turned(grabbed, from: url)
             // Levelled like the render will be: a punch is aimed at the
             // levelled picture, since that is what gets cropped.
-            self?.image = AdjustPreviewLevel.apply(image)
+            let levelled = AdjustPreviewLevel.apply(image)
+            // And graded like it (#47): the framing is judged on the look
+            // that ships, at this exact source moment.
+            guard let grade = AdjustPreviewGrade.moment(url: url, seconds: seconds) else {
+                self?.image = levelled
+                return
+            }
+            let graded = await Task.detached(priority: .userInitiated) {
+                AdjustPreviewGrader.gradedMovieFrame(levelled, grade: grade)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.image = graded
         }
     }
 }

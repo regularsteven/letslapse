@@ -13,7 +13,9 @@ import UIKit
 /// pane never care which kind of source is under the playhead.
 ///
 /// Stills decode through ImageIO's thumbnailer (orientation applied, bounded
-/// pixels), and the last few are kept because a scrub lingers around
+/// pixels) — or, when the project has a colour grade, through the tone
+/// engine the blend grades with, so the preview shows the look the render
+/// will bake (#47) — and the last few are kept because a scrub lingers around
 /// neighbouring frames in a way a movie's keyframe generator already
 /// absorbs. DNG frames have no preview IFD, so each ask is a full RAW pass —
 /// the debounce is what keeps that affordable.
@@ -27,8 +29,8 @@ final class WarpPreviewLoader: ObservableObject {
     /// attached to the pointer.
     private let debounceNanos: UInt64
     /// Most-recent still decodes, oldest evicted first.
-    private var stillCache: [URL: CGImage] = [:]
-    private var stillCacheOrder: [URL] = []
+    private var stillCache: [String: CGImage] = [:]
+    private var stillCacheOrder: [String] = []
     private static let stillCacheLimit = 8
     private static let movieExtensions: Set<String> = ["mov", "mp4", "m4v"]
 
@@ -59,18 +61,38 @@ final class WarpPreviewLoader: ObservableObject {
             try? await Task.sleep(nanoseconds: debounceNanos)
             guard !Task.isCancelled else { return }
             let time = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-            let grabbed = try? await generator.image(at: time).image
-            guard !Task.isCancelled, let grabbed else { return }
-            let image = TurnedMedia.turned(grabbed, from: url)
+            guard let frame = try? await generator.image(at: time) else { return }
+            guard !Task.isCancelled else { return }
+            let image = TurnedMedia.turned(frame.image, from: url)
             // Levelled like the render will be — the crop is composed on
             // the levelled picture.
-            self?.image = AdjustPreviewLevel.apply(image)
+            let levelled = AdjustPreviewLevel.apply(image)
+            // Graded like the render will be (#47), at the moment the
+            // keyframe-tolerant decode actually landed on, not the one asked
+            // for — that is the frame on screen.
+            let landed = frame.actualTime.isNumeric ? frame.actualTime.seconds : seconds
+            guard let grade = AdjustPreviewGrade.moment(url: url, seconds: landed) else {
+                self?.image = levelled
+                return
+            }
+            let graded = await Task.detached(priority: .userInitiated) {
+                AdjustPreviewGrader.gradedMovieFrame(levelled, grade: grade)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.image = graded
         }
     }
 
     private func loadStill(url: URL) {
         task?.cancel()
-        if let hit = stillCache[url] {
+        // The still's own moment in the shoot carries its grade (#47): a
+        // keyframed look lands on this frame exactly as the blend grades it.
+        // Resolved here, on the main actor, where the project lives.
+        let grade = AdjustPreviewGrade.moment(url: url, seconds: 0)
+        // Keyed by the grade as well as the file, so coming back from the
+        // editor with a new look never serves the old one.
+        let key = url.path + (grade.map { "|" + $0.cacheToken } ?? "")
+        if let hit = stillCache[key] {
             image = AdjustPreviewLevel.apply(hit)
             return
         }
@@ -78,20 +100,24 @@ final class WarpPreviewLoader: ObservableObject {
             try? await Task.sleep(nanoseconds: debounceNanos)
             guard !Task.isCancelled else { return }
             let decoded = await Task.detached(priority: .userInitiated) {
-                Self.decodeStill(url: url)
+                if let grade {
+                    return AdjustPreviewGrader.gradedStill(url: url, grade: grade, maxPixelSize: 1024)
+                        ?? Self.decodeStill(url: url)
+                }
+                return Self.decodeStill(url: url)
             }.value
             guard !Task.isCancelled, let decoded else { return }
-            // The cache holds the raw decode; the level is applied on the
-            // way out so a rotation change never serves a stale turn.
-            self?.rememberStill(decoded, for: url)
+            // The cache holds the unlevelled decode; the level is applied on
+            // the way out so a rotation change never serves a stale turn.
+            self?.rememberStill(decoded, for: key)
             self?.image = AdjustPreviewLevel.apply(decoded)
         }
     }
 
-    private func rememberStill(_ image: CGImage, for url: URL) {
-        stillCache[url] = image
-        stillCacheOrder.removeAll { $0 == url }
-        stillCacheOrder.append(url)
+    private func rememberStill(_ image: CGImage, for key: String) {
+        stillCache[key] = image
+        stillCacheOrder.removeAll { $0 == key }
+        stillCacheOrder.append(key)
         while stillCacheOrder.count > Self.stillCacheLimit, let oldest = stillCacheOrder.first {
             stillCacheOrder.removeFirst()
             stillCache.removeValue(forKey: oldest)
