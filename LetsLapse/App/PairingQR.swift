@@ -101,6 +101,8 @@ final class PairingQRScanner: NSObject, ObservableObject {
     @Published private(set) var cameras: [PairingQRCamera] = []
     /// `uniqueID` of the camera in the session right now.
     @Published private(set) var activeCameraID: String?
+    /// The camera itself, for the preview's rotation coordinator (#44).
+    @Published private(set) var activeDevice: AVCaptureDevice?
     /// Width ÷ height of the picture the active camera delivers, **before** the
     /// rotation the preview applies. The viewport is laid out at this shape so
     /// the feed is neither stretched, letterboxed nor cropped — the bug this
@@ -348,6 +350,7 @@ final class PairingQRScanner: NSObject, ObservableObject {
         failure = nil
         lastDelivered = nil
         activeCameraID = device.uniqueID
+        activeDevice = device
         configuredCameraID = device.uniqueID
 
         let session = self.session
@@ -535,10 +538,11 @@ struct PairingQRScannerView: View {
     var onCode: (String) -> Void
     @StateObject private var scanner = PairingQRScanner()
     #if os(iOS)
-    /// Which way the preview is rotated — and therefore whether the viewport
-    /// is a tall box or a wide one. Same source as the capture screen's:
-    /// the *interface* orientation, so a locked device keeps a still picture.
-    @State private var orientation: AVCaptureVideoOrientation = currentCaptureOrientation()
+    /// Which way the preview is turned — and therefore whether the viewport is
+    /// a tall box or a wide one. Same source as the capture screen's: the
+    /// rotation coordinator's preview angle for the display the sheet is on
+    /// (#44), reported back by the preview itself.
+    @State private var previewAngle: CGFloat = CaptureRotationTracker.Angles.initial.preview
     #endif
 
     /// Big enough to aim with, small enough to leave the Connect button on
@@ -554,7 +558,10 @@ struct PairingQRScannerView: View {
                 .fill(Color.black.opacity(0.85))
             if scanner.authorization == .authorized, scanner.failure == nil {
                 #if os(iOS)
-                PairingQRCameraPreview(session: scanner.session, orientation: orientation)
+                PairingQRCameraPreview(
+                    session: scanner.session,
+                    device: scanner.activeDevice,
+                    onPreviewAngle: { previewAngle = $0 })
                 #else
                 PairingQRCameraPreview(session: scanner.session)
                 #endif
@@ -572,9 +579,8 @@ struct PairingQRScannerView: View {
             #if os(iOS)
             // The capture screen turns these on for itself; this sheet can be
             // reached without ever having opened it. Balanced in onDisappear —
-            // the calls nest.
+            // the calls nest. The rotation tracker's fallback reads them.
             UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            orientation = currentCaptureOrientation()
             #endif
         }
         .onDisappear {
@@ -583,18 +589,13 @@ struct PairingQRScannerView: View {
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
             #endif
         }
-        #if os(iOS)
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-            orientation = currentCaptureOrientation()
-        }
-        #endif
     }
 
     /// The camera's own shape, transposed when the preview is rotated upright,
     /// then fitted inside the box's two limits.
     private var viewport: CGSize {
         #if os(iOS)
-        let isPortrait = orientation == .portrait || orientation == .portraitUpsideDown
+        let isPortrait = CaptureRotation.isUpright(previewAngle)
         let aspect = isPortrait ? 1 / scanner.sourceAspect : scanner.sourceAspect
         #else
         let aspect = scanner.sourceAspect
@@ -735,65 +736,86 @@ struct PairingQRScannerView: View {
 #if os(iOS)
 private struct PairingQRCameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
-    /// The interface orientation the host is tracking. Used as the seed and
-    /// the fallback; the view's own window wins once it has one.
-    let orientation: AVCaptureVideoOrientation
+    /// The camera in the session, which the rotation coordinator is bound to.
+    let device: AVCaptureDevice?
+    /// Told the preview angle whenever it changes, so the host can shape the
+    /// viewport tall or wide.
+    let onPreviewAngle: (CGFloat) -> Void
+
+    /// Owns the sheet's own rotation tracker — the same rules as the capture
+    /// screen's (`CaptureRotation`), for this preview layer and this camera.
+    final class Coordinator {
+        let rotation = CaptureRotationTracker(label: "pairing-qr")
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
-        view.reapplyOrientation = { [weak view] in
-            guard let view else { return }
-            applyOrientation(to: view)
-        }
+        let rotation = context.coordinator.rotation
+        // Deferred: the tracker can publish from inside this view update, and
+        // the host's state must not change mid-update.
+        rotation.onChange = { angles in DispatchQueue.main.async { onPreviewAngle(angles.preview) } }
+        view.boundDevice = device
+        rotation.attach(device: device, previewLayer: view.previewLayer)
+        view.reapplyOrientation = { [weak rotation] in rotation?.applyPreview() }
+        view.windowChanged = { [weak rotation] in rotation?.previewLayerMoved() }
         view.observeSessionStart(of: session)
-        applyOrientation(to: view)
         return view
     }
 
     func updateUIView(_ view: PreviewView, context: Context) {
-        applyOrientation(to: view)
-    }
-
-    /// Rotate the preview connection to match the interface.
-    ///
-    /// A freshly formed preview connection defaults to portrait and never
-    /// follows the device on its own, which is the whole of the bug this
-    /// fixes: on an iPad resting in landscape the pairing feed came up on its
-    /// side. The window's scene is authoritative once the view has one (it is
-    /// right under rotation lock, where the device is not); before that the
-    /// orientation the host passed in stands, which is already correct on a
-    /// sheet opened in landscape.
-    private func applyOrientation(to view: PreviewView) {
-        let interface = view.window?.windowScene?.interfaceOrientation
-        let target = interface.map(effectiveCaptureOrientation(interface:)) ?? orientation
-        let connection = view.previewLayer.connection
-        LLog("pairingqr: orientation interface=\(interface?.rawValue ?? -1) target=\(target.rawValue) "
-            + "conn=\(connection != nil) was=\(connection?.videoOrientation.rawValue ?? -1)")
-        guard let connection,
-              connection.isVideoOrientationSupported,
-              connection.videoOrientation != target
-        else { return }
-        connection.videoOrientation = target
+        let rotation = context.coordinator.rotation
+        rotation.onChange = { angles in DispatchQueue.main.async { onPreviewAngle(angles.preview) } }
+        // A camera switch (front ↔ back, or another iPad camera) rebinds the
+        // coordinator: it is per device.
+        if view.boundDevice !== device {
+            view.boundDevice = device
+            rotation.attach(device: device, previewLayer: view.previewLayer)
+        }
+        rotation.refresh()
+        LLog("pairingqr: rotation \(rotation.angles.logLine) coordinated=\(rotation.isCoordinated)"
+            + " conn=\(CaptureRotation.describe(view.previewLayer.connection))")
     }
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+        /// The device the rotation tracker was last attached to.
+        weak var boundDevice: AVCaptureDevice?
 
-        /// Re-applies the connection orientation outside SwiftUI's update
-        /// cycle. The preview connection does not exist at `makeUIView` time —
-        /// this scanner configures its session asynchronously, on its own
-        /// queue — so without a nudge on window attach and on session start, a
-        /// sheet opened in landscape keeps the portrait default until the
+        /// Re-applies the connection rotation outside SwiftUI's update cycle.
+        /// The preview connection does not exist at `makeUIView` time — this
+        /// scanner configures its session asynchronously, on its own queue —
+        /// so without a nudge on window attach and on session start, a sheet
+        /// opened in landscape keeps the connection's default until the
         /// device is rotated.
         var reapplyOrientation: (() -> Void)?
+        /// The preview changed window, display or shape (a fold or unfold
+        /// resizes the same window); the coordinator is rebuilt.
+        var windowChanged: (() -> Void)?
         private var sessionStartObserver: NSObjectProtocol?
+        private var lastLaidOutSize: CGSize = .zero
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            if window != nil { reapplyOrientation?() }
+            if window != nil {
+                windowChanged?()
+                reapplyOrientation?()
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard window != nil, bounds.size != lastLaidOutSize else { return }
+            let first = lastLaidOutSize == .zero
+            lastLaidOutSize = bounds.size
+            if !first {
+                windowChanged?()
+                reapplyOrientation?()
+            }
         }
 
         func observeSessionStart(of session: AVCaptureSession) {
