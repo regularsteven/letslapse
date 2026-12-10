@@ -1533,6 +1533,10 @@ final class AppModel: ObservableObject {
             guard let self, let capture = self.currentCapture else { return 0 }
             return self.photoGrade(for: capture).rotationDegrees
         }
+        // ...and their colour, at each frame's own source moment (#47).
+        AdjustPreviewGrade.provider = { [weak self] url, seconds in
+            self?.previewColorGrade(url: url, seconds: seconds)
+        }
     }
 
     var currentCapture: CaptureProject? {
@@ -4259,6 +4263,68 @@ final class AppModel: ObservableObject {
         default:
             return nil
         }
+    }
+
+    /// The colour grade the render bakes into the source frame `seconds` into
+    /// `url` — the project's grade frozen at that frame's SOURCE moment, with
+    /// its geometry stripped (the previews level separately) — or nil when the
+    /// project's colour is untouched. What the New blended clip and Guided
+    /// previews draw through (#47); the render itself resolves the same
+    /// grade in `startProcessing`.
+    func previewColorGrade(url: URL, seconds: Double) -> PhotoGrade? {
+        guard let capture = currentCapture else { return nil }
+        let grade = photoGrade(for: capture)
+        guard !grade.isColorIdentity else { return nil }
+        guard grade.isKeyframed || grade.whiteBalance.variesOverTime else {
+            return grade.withoutGeometry
+        }
+        let position = gradeSourcePosition(url: url, seconds: seconds) ?? 0
+        return grade.frozen(at: position).withoutGeometry
+    }
+
+    /// Where a source frame sits on the grade timeline's 0…1 axis, mirroring
+    /// how the render asks the same question: a still by its place among the
+    /// stills the blend keeps (`sourcePositions(of:)` over the tail-frame
+    /// filtered list), a movie frame by its seconds on the warp's
+    /// concatenated source axis over the source's length (`GradeSourceMap`).
+    func gradeSourcePosition(url: URL, seconds: Double) -> Double? {
+        switch source {
+        case .photos(let urls):
+            let excluded = excludedFrameIndices
+            let kept = excluded.isEmpty ? urls : urls.indices.filter { !excluded.contains($0) }.map { urls[$0] }
+            if let index = kept.firstIndex(of: url) {
+                return kept.count > 1 ? Double(index) / Double(kept.count - 1) : 0
+            }
+            // A frame the blend leaves out still previews at its own place.
+            guard let index = urls.firstIndex(of: url) else { return nil }
+            return urls.count > 1 ? Double(index) / Double(urls.count - 1) : 0
+        case .liveSequence(let live) where live.sequence.mode == .ramp && !live.sequence.segments.isEmpty:
+            // The inverse of `warpFrameLocation`: the segment's offset on the
+            // concatenated axis plus the time into it.
+            let ordered = live.sequence.segments.sorted { $0.index < $1.index }
+            let probed = currentCapture?.sourceSegmentSeconds
+            var cursor = 0.0
+            var axisSeconds: Double?
+            for segment in ordered {
+                let span = max(0, probed?[segment.fileName] ?? (segment.relativeEnd - segment.relativeStart))
+                if axisSeconds == nil, live.resolvedByOriginalName[segment.fileName] == url {
+                    axisSeconds = cursor + max(0, seconds)
+                }
+                cursor += span
+            }
+            return Self.gradePosition(axisSeconds: axisSeconds ?? max(0, seconds), total: max(
+                currentCapture?.sourceDurationSeconds ?? 0, cursor))
+        case .liveSequence, .video:
+            return Self.gradePosition(axisSeconds: max(0, seconds), total: max(
+                currentCapture?.sourceDurationSeconds ?? 0, activeWarp().sourceSeconds))
+        default:
+            return nil
+        }
+    }
+
+    nonisolated private static func gradePosition(axisSeconds: Double, total: Double) -> Double? {
+        guard total > 0 else { return nil }
+        return min(max(axisSeconds / total, 0), 1)
     }
 
     /// Head/tail trim as a window on the warp axis — plain videos only, same
