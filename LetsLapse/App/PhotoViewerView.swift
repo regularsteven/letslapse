@@ -1226,6 +1226,7 @@ struct PhotoViewerView: View {
             }
             applyKeyframeHook()
             applyPerfWiggleHook()
+            applyZoomTapHook()
             applyTextHook()
             applyMaskHook()
             applyLightroomHook()
@@ -2102,7 +2103,14 @@ struct PhotoViewerView: View {
             let geometry = zoomGeometry(in: proxy.size)
             ZStack {
                 Color.black
+                // Laid out at the pane's size and drawn past it (#46). Left
+                // to its zoomed size, the picture grew the ZStack with it and
+                // the corner chrome below — the scale badge, the fit button,
+                // the spinner, the loupe — rode out of the clipped pane as the
+                // zoom went up: past ~3× there was nothing left to tap back
+                // to fit. The picture itself lands where it always did, centred.
                 picture(in: geometry)
+                    .frame(width: proxy.size.width, height: proxy.size.height)
                 // The spinner steps aside for the loupe rather than sitting
                 // under it — they share the corner and the loupe carries a
                 // progress view of its own.
@@ -2150,8 +2158,12 @@ struct PhotoViewerView: View {
             .contentShape(Rectangle())
             // Two taps for 1:1, one for clear preview — exclusive, so the
             // single waits out the double rather than firing on its way.
+            // The double is spatial so it zooms about the point tapped
+            // (#46), not the picture's seat; the pane's own points, which
+            // is the space the pinch and the zoom geometry work in.
             .gesture(
-                TapGesture(count: 2).onEnded { toggleActualPixels(in: geometry) }
+                SpatialTapGesture(count: 2, coordinateSpace: .local)
+                    .onEnded { tap in toggleActualPixels(in: geometry, at: tap.location) }
                     .exclusively(before: TapGesture().onEnded { pictureTapped() }))
             // What a pager may do with this pane right now, and where the
             // pane is — the neighbours' posters are fitted into it.
@@ -2170,8 +2182,13 @@ struct PhotoViewerView: View {
             // the overlay has reported a change — the first events of a
             // pinch would otherwise reach both and the picture would leave
             // fit scale under the frame being scaled.
-            .gesture(magnifyGesture(in: geometry),
-                     including: cropEditing || openGroup == .crop ? .subviews : .all)
+            .picturePinch(
+                enabled: !(cropEditing || openGroup == .crop),
+                onChange: { magnification, centroid, touches in
+                    pinchChanged(magnification: magnification, centroid: centroid,
+                                 touches: touches, in: geometry)
+                },
+                onEnd: { zoom.pinch = nil })
             // Ahead of pan, and only while something is armed: with no tool
             // and no armed label the picture behaves exactly as it always
             // has. A handle inside the overlay takes the drag before either,
@@ -3122,42 +3139,84 @@ struct PhotoViewerView: View {
         min(280, max(120, min(container.width, container.height) - 32))
     }
 
-    private func magnifyGesture(in geometry: PhotoZoomGeometry) -> some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let base = zoom.pinchBase ?? zoom.scale
-                zoom.pinchBase = base
-                zoom.scale = geometry.clamped(scale: base * value.magnification)
-                zoom.offset = geometry.clamped(offset: zoom.offset, scale: zoom.scale)
+    /// One step of a pinch (#46): the point that was under the fingers stays
+    /// under them, wherever they have moved to (`PhotoZoomGeometry.zoomed`).
+    /// The first step, and every change in the number of fingers, rebases
+    /// the pinch on the picture as it is now; the first one counts from a
+    /// magnification of 1, so the spread the gesture needed before it was
+    /// recognised still reaches the picture.
+    private func pinchChanged(magnification: CGFloat, centroid: CGPoint?,
+                              touches: Int, in geometry: PhotoZoomGeometry) {
+        let centroid = centroid ?? CGPoint(x: geometry.container.width / 2,
+                                           y: geometry.container.height / 2)
+        if zoom.pinch?.touches != touches {
+            // A drag in flight hands the picture over, and takes it back
+            // from wherever the pinch leaves it.
+            if zoom.panBase != nil {
+                zoom.panBase = nil
+                zoom.panResumes = true
             }
-            .onEnded { _ in zoom.pinchBase = nil }
+            zoom.pinch = PhotoPinch(
+                scale: zoom.scale, offset: zoom.offset, anchor: centroid,
+                magnification: zoom.pinch == nil ? 1 : magnification,
+                touches: touches)
+        }
+        guard let pinch = zoom.pinch, pinch.magnification > 0 else { return }
+        let next = geometry.zoomed(
+            scale: pinch.scale, offset: pinch.offset,
+            by: magnification / pinch.magnification,
+            anchor: pinch.anchor, to: centroid)
+        zoom.scale = next.scale
+        zoom.offset = next.offset
     }
 
+    /// The drag is already one-to-one with the finger: the picture is drawn
+    /// at its zoomed size and moved by `offset` in the pane's own points, so
+    /// a translation needs no scaling. What it must not do is fight a pinch
+    /// for the picture (#46) — it stands aside while one lasts.
     private func panGesture(in geometry: PhotoZoomGeometry) -> some Gesture {
         DragGesture()
             .onChanged { value in
-                guard !zoom.isFitted else { return }
-                let base = zoom.panBase ?? zoom.offset
+                guard !zoom.isFitted, zoom.pinch == nil else { return }
+                let base = zoom.panBase ?? (zoom.panResumes
+                    ? CGSize(width: zoom.offset.width - value.translation.width,
+                             height: zoom.offset.height - value.translation.height)
+                    : zoom.offset)
                 zoom.panBase = base
+                zoom.panResumes = false
                 zoom.offset = geometry.clamped(
                     offset: CGSize(
                         width: base.width + value.translation.width,
                         height: base.height + value.translation.height),
                     scale: zoom.scale)
             }
-            .onEnded { _ in zoom.panBase = nil }
+            .onEnded { _ in
+                zoom.panBase = nil
+                zoom.panResumes = false
+            }
     }
 
-    /// Double-tap, and the corner button: 1:1 from fit, fit from anywhere else.
-    private func toggleActualPixels(in geometry: PhotoZoomGeometry) {
+    /// Double-tap, and the corner button: 1:1 from fit, fit from anywhere
+    /// else. A double-tap zooms about the point tapped (#46) — it stays under
+    /// the finger, scale and pan animating together so it never leaves it;
+    /// the button, with no point to keep, zooms about the middle.
+    private func toggleActualPixels(in geometry: PhotoZoomGeometry, at point: CGPoint? = nil) {
         withAnimation(.easeInOut(duration: 0.22)) {
             guard zoom.isFitted else {
                 zoom = .fitted
                 return
             }
             let target = geometry.actualPixelScale
-            zoom.scale = target
-            zoom.offset = geometry.clamped(offset: .zero, scale: target)
+            if let point {
+                let next = geometry.zoomed(
+                    scale: zoom.scale, offset: zoom.offset,
+                    by: target / max(zoom.scale, 0.001), anchor: point, to: point)
+                zoom.scale = next.scale
+                zoom.offset = next.offset
+            } else {
+                zoom.scale = target
+                zoom.offset = geometry.clamped(offset: .zero, scale: target)
+            }
         }
     }
 
@@ -5024,6 +5083,35 @@ struct PhotoViewerView: View {
     /// so the first line is mid-bounce. `toast` also floats the link
     /// confirmation. Reveal timings and links are the mock's own, so the
     /// lanes drawn in `photo-viewer.text.svg` are measured from this.
+    /// `LL_ZOOMTAP=x,y[;x,y…]` (DEBUG, #46): a double-tap at each pane point,
+    /// two seconds apart, starting three seconds in — through the same
+    /// `toggleActualPixels(in:at:)` the gesture calls, so a headless run can
+    /// check that 1:1 lands about the point tapped (and the next tap goes
+    /// back to fit). Logs the scale and pan after each.
+    private static var zoomTapRan = false
+
+    private func applyZoomTapHook() {
+        guard let raw = ProcessInfo.processInfo.environment["LL_ZOOMTAP"],
+              !Self.zoomTapRan else { return }
+        let points: [CGPoint] = raw.split(separator: ";").compactMap { pair in
+            let parts = pair.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            return parts.count == 2 ? CGPoint(x: parts[0], y: parts[1]) : nil
+        }
+        guard !points.isEmpty else { return }
+        Self.zoomTapRan = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            for point in points {
+                guard paneSize != .zero else { break }
+                toggleActualPixels(in: zoomGeometry(in: paneSize), at: point)
+                try? await Task.sleep(for: .seconds(2))
+                LLog(String(format: "LL_ZOOMTAP at (%.0f, %.0f) → scale %.3f, offset (%.1f, %.1f), pane %.0f×%.0f",
+                            point.x, point.y, zoom.scale, zoom.offset.width, zoom.offset.height,
+                            paneSize.width, paneSize.height))
+            }
+        }
+    }
+
     private func applyTextHook() {
         guard let hook = ProcessInfo.processInfo.environment["LL_TEXT"] else { return }
         let parts = hook.split(separator: ",").map(String.init)
