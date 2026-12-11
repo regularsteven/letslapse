@@ -22,15 +22,34 @@ struct PhotoZoom: Equatable {
     var scale: CGFloat = 1
     var offset: CGSize = .zero
 
-    /// The scale and offset a live gesture is measured from. Held here rather
-    /// than in a `@GestureState` so a pinch and a drag can overlap without
-    /// either losing its anchor.
-    var pinchBase: CGFloat?
+    /// The state a live gesture is measured from. Held here rather than in a
+    /// `@GestureState` so a pinch and a drag can hand the picture to each
+    /// other without either losing its anchor.
+    var pinch: PhotoPinch?
     var panBase: CGSize?
+    /// A drag that a pinch interrupted (#46): when it moves again it picks up
+    /// from where the pinch left the picture, rather than from where the drag
+    /// began — which would throw the picture back by the whole pinch.
+    var panResumes = false
 
     var isFitted: Bool { scale <= 1.0001 }
 
     static let fitted = PhotoZoom()
+}
+
+/// A pinch in progress (#46), measured from the moment it last settled: the
+/// picture's scale and pan then, the point between the fingers then (in the
+/// pane's points), and the gesture's own running magnification then.
+///
+/// Rebased whenever the number of fingers changes — lifting one finger moves
+/// the centroid onto the finger left behind, and measured from the old base
+/// that would jump the picture by half the fingers' spread.
+struct PhotoPinch: Equatable {
+    var scale: CGFloat
+    var offset: CGSize
+    var anchor: CGPoint
+    var magnification: CGFloat
+    var touches: Int
 }
 
 /// The layout arithmetic for one pass: how big the picture is drawn, what
@@ -128,6 +147,43 @@ struct PhotoZoomGeometry {
         CGSize(width: fit.width * scale, height: fit.height * scale)
     }
 
+    /// The pinch's whole contract (#46): the picture point that was under
+    /// `anchor` — a pane point, with the picture at `scale` and `offset` —
+    /// is under `centroid` once the magnification has gone up by `factor`.
+    /// A centroid that has travelled from the anchor pans the picture with
+    /// it, so the fingers carry what they are holding.
+    ///
+    /// Before this the scale changed with the pan left as it was, which
+    /// zooms about the picture's resting seat: whatever was under the
+    /// fingers slid away from them, the further the more off-seat the pinch.
+    ///
+    /// Worked through `pictureOrigin` and `restingOrigin`, so it holds for
+    /// either seat — the centred editors and the phone's top-pressed one,
+    /// whose picture grows down from the chrome rather than out from the
+    /// middle. Scale and pan are both clamped, so at fit and at an edge the
+    /// picture stops rather than following; measured from the base every
+    /// time, the clamping never accumulates — move back from the edge and
+    /// the point is under the fingers again.
+    func zoomed(scale: CGFloat, offset: CGSize, by factor: CGFloat,
+                anchor held: CGPoint, to centroid: CGPoint) -> (scale: CGFloat, offset: CGSize) {
+        let target = clamped(scale: scale * factor)
+        let before = drawnSize(scale: scale)
+        let after = drawnSize(scale: target)
+        guard before.width > 0, before.height > 0 else {
+            return (target, clamped(offset: offset, scale: target))
+        }
+        // The held point as a fraction of the picture, then the pan that
+        // puts that fraction of the grown picture under the centroid.
+        let origin = pictureOrigin(scale: scale, offset: offset)
+        let u = (held.x - origin.x) / before.width
+        let v = (held.y - origin.y) / before.height
+        let rest = restingOrigin(drawn: after)
+        let pan = CGSize(
+            width: centroid.x - u * after.width - rest.x,
+            height: centroid.y - v * after.height - rest.y)
+        return (target, clamped(offset: pan, scale: target))
+    }
+
     /// Where the picture's top-left corner rests before any pan: centred
     /// horizontally, and on the anchor's seat vertically.
     func restingOrigin(drawn: CGSize) -> CGPoint {
@@ -194,6 +250,91 @@ struct PhotoZoomGeometry {
                 height: container.height / 2 - point.y * drawn.height - rest.y),
             scale: scale)
     }
+}
+
+// MARK: - The pinch on iOS
+
+#if os(iOS)
+/// The editor's pinch on iOS 18 and later (#46): UIKit's own pinch
+/// recogniser, because it is the one that says where the fingers are NOW.
+/// SwiftUI's `MagnifyGesture` reports only where a pinch started, so a pinch
+/// that drifts while it spreads — which is most of them — leaves the picture
+/// behind; this one's centroid lets the picture travel with the fingers, as
+/// Photos does. iOS 17 keeps `MagnifyGesture` anchored on its start.
+///
+/// `isEnabled` stands it down while the crop frame owns the pinch — the
+/// `.subviews` mask the SwiftUI gesture uses for the same thing.
+@available(iOS 18.0, *)
+struct PicturePinchGesture: UIGestureRecognizerRepresentable {
+    var isEnabled: Bool
+    /// The recogniser's running magnification, the centroid in the view's
+    /// own points, and how many fingers are down.
+    var onChange: (_ magnification: CGFloat, _ centroid: CGPoint, _ touches: Int) -> Void
+    var onEnd: () -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UIPinchGestureRecognizer {
+        let recognizer = UIPinchGestureRecognizer()
+        recognizer.isEnabled = isEnabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+        if recognizer.isEnabled != isEnabled { recognizer.isEnabled = isEnabled }
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPinchGestureRecognizer, context: Context) {
+        switch recognizer.state {
+        case .began, .changed:
+            onChange(recognizer.scale, context.converter.localLocation,
+                     recognizer.numberOfTouches)
+        default:
+            onEnd()
+        }
+    }
+}
+#endif
+
+extension View {
+    /// The picture's pinch (#46): `PicturePinchGesture` where SwiftUI can host
+    /// it, `MagnifyGesture` elsewhere — iOS 17, and the Mac, whose trackpad
+    /// pinch starts under the pointer and has no fingers to follow. Either
+    /// way the callback gets the magnification, the centroid in the view's
+    /// own points (nil when the platform reports none), and the finger count.
+    @ViewBuilder func picturePinch(
+        enabled: Bool,
+        onChange: @escaping (_ magnification: CGFloat, _ centroid: CGPoint?, _ touches: Int) -> Void,
+        onEnd: @escaping () -> Void
+    ) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            gesture(PicturePinchGesture(
+                isEnabled: enabled,
+                onChange: { onChange($0, $1, $2) },
+                onEnd: onEnd))
+        } else {
+            gesture(anchoredMagnify(onChange: onChange, onEnd: onEnd),
+                    including: enabled ? .all : .subviews)
+        }
+        #else
+        gesture(anchoredMagnify(onChange: onChange, onEnd: onEnd),
+                including: enabled ? .all : .subviews)
+        #endif
+    }
+}
+
+/// `MagnifyGesture` anchored where it began. A start location of exactly zero
+/// is taken as "none reported" rather than as the pane's top-left corner, so
+/// a platform that leaves it unset zooms about the middle, not a corner.
+private func anchoredMagnify(
+    onChange: @escaping (CGFloat, CGPoint?, Int) -> Void,
+    onEnd: @escaping () -> Void
+) -> some Gesture {
+    MagnifyGesture()
+        .onChanged { value in
+            onChange(value.magnification,
+                     value.startLocation == .zero ? nil : value.startLocation, 2)
+        }
+        .onEnded { _ in onEnd() }
 }
 
 // MARK: - Chips

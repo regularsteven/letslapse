@@ -59,6 +59,9 @@ private struct EditorPreviewPageContent: View {
     /// Devices of this account nearby — the card's *Import originals from …*.
     @ObservedObject var nearby: NearbyService
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
 
     let captureID: UUID
     var exitRequest: EditorExitRequest?
@@ -160,15 +163,17 @@ private struct EditorPreviewPageContent: View {
 
     private enum Layout { case phone, floating, rail }
 
-    /// `PhotoViewerView.editorLayout(for:)`: a landscape iPad floats, anything
-    /// else 500 pt wide takes the rail, the rest is the phone; the Mac is
-    /// always the rail.
+    /// `PhotoViewerView.editorLayout(for:)`, so the page wears the dressing
+    /// the editor will: the Mac is always the rail; on iOS only a
+    /// compact-height container 500 pt wide (a landscape iPhone, a Duo folded
+    /// and turned) takes the rail, and everything else — iPad and the Duo's
+    /// inner screen either way since #45 — is the phone column. `.floating`
+    /// is no longer chosen; its body goes with the editors' (`docs/TODO.md`).
     private func layout(for size: CGSize) -> Layout {
         #if os(macOS)
         return .rail
         #else
-        if size.width >= 900, size.width > size.height { return .floating }
-        if size.width >= 500 { return .rail }
+        if size.width >= 500, verticalSizeClass == .compact { return .rail }
         return .phone
         #endif
     }

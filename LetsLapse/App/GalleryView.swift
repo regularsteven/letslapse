@@ -74,6 +74,8 @@ struct GalleryView: View {
     /// current result set. Presented as a cover over the tab.
     @State private var pagerRequest: EditorPagerRequest?
     #endif
+    /// The wide layout's own size — what `paneAtFoot` and the drawer read.
+    @State private var wideLayoutSize: CGSize = .zero
     @State private var deleteFailure: String?
     /// A tile the keyboard moved the selection to, for the grid to scroll to.
     @State private var scrollTarget: UUID?
@@ -121,9 +123,14 @@ struct GalleryView: View {
     /// Max/Plus iPhone in landscape reports regular width and takes the wide
     /// three-pane branch, a narrow iPad split reports compact width but has
     /// the height of a tablet, and neither is the 361pt column this decides for.
+    /// The horizontal class is required as well (#45): the iPhone Duo's inner
+    /// display is a phone idiom with regular height in BOTH orientations, and
+    /// without it the wide three-pane layout came up under the phone's header
+    /// — no search field, zoom or Timeline.
     private var isPhonePortrait: Bool {
         #if os(iOS)
-        return UIDevice.current.userInterfaceIdiom == .phone && vSizeClass == .regular
+        return UIDevice.current.userInterfaceIdiom == .phone
+            && hSizeClass == .compact && vSizeClass == .regular
         #else
         return false
         #endif
@@ -501,6 +508,12 @@ struct GalleryView: View {
                 if let focus, let capture = focusedCapture {
                     itemColumn(focus: focus, capture: capture)
                         .transition(.opacity)
+                } else if paneAtFoot {
+                    VStack(spacing: 0) {
+                        gridColumn
+                        paneDrawer
+                    }
+                    .transition(.opacity)
                 } else {
                     gridColumn
                         .transition(.opacity)
@@ -518,6 +531,16 @@ struct GalleryView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        // The space OFFERED, not the content's own size (#45): a frame with
+        // both bounds adopts the proposal unconditionally, so a row that
+        // overflows cannot read as "wider than tall" and flip the pane into
+        // a column that overflows further — seen on the iPhone Duo. iOS
+        // only: on the Mac a zero minimum would also drop the window's
+        // content-derived minimum size, and `paneAtFoot` is never true there.
+        #if os(iOS)
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+        #endif
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { wideLayoutSize = $0 }
     }
 
     /// Library in grid mode, the project's inspector in the item view — the
@@ -646,25 +669,68 @@ struct GalleryView: View {
     /// panel over exactly one, nothing over none.
     @ViewBuilder
     private var paneColumn: some View {
+        if hasPane {
+            Divider()
+            paneContent()
+                .frame(width: GalleryColumns.pane)
+        }
+    }
+
+    /// The pane as a drawer over the lower half (#45 Screen 3): the wide
+    /// layout held upright — the iPhone Duo's inner screen and iPad in
+    /// portrait — where a 330 pt column would squeeze the grid. Same content
+    /// and doors as the column; only the placement changes, so turning the
+    /// device with a project selected moves the pane and keeps the selection.
+    @ViewBuilder
+    private var paneDrawer: some View {
+        if hasPane {
+            Divider()
+            let height = (wideLayoutSize.height * 0.5).rounded()
+            // The picture keeps to the drawer's top 40 %, whole, so the
+            // title and Open stand above the tab bar at rest.
+            paneContent(pictureMaxHeight: (height * 0.4).rounded())
+                .frame(maxWidth: .infinity)
+                .frame(height: height)
+        }
+    }
+
+    /// Whether the selection (or a running review) has a pane to show.
+    private var hasPane: Bool {
+        review != nil || selection.isBatch
+            || selection.single.flatMap { model.capture(id: $0) } != nil
+    }
+
+    /// The pane: the review panel while Auto rename & tag runs, the batch
+    /// panel over more than one project, the preview panel over exactly one,
+    /// nothing over none. Placed by `paneColumn` or `paneDrawer`; the drawer
+    /// caps the preview's picture (`pictureMaxHeight`).
+    @ViewBuilder
+    private func paneContent(pictureMaxHeight: CGFloat? = nil) -> some View {
         if let review {
-            Divider()
             AutoRenameReviewPanel(session: review)
-                .frame(width: GalleryColumns.pane)
         } else if selection.isBatch {
-            Divider()
             GalleryBatchPanel(captures: batchCaptures, onAutoRename: startAutoRename)
-                .frame(width: GalleryColumns.pane)
         } else if let id = selection.single,
                   let capture = model.capture(id: id) {
-            Divider()
             GalleryPreviewPanel(
                 capture: capture,
                 onOpen:    { open(capture.id) },
                 onNewClip: { model.openCapture(capture) },
-                onDelete:  { delete(capture) }
+                onDelete:  { delete(capture) },
+                pictureMaxHeight: pictureMaxHeight
             )
-            .frame(width: GalleryColumns.pane)
         }
+    }
+
+    /// The pane sits under the grid rather than beside it while the wide
+    /// layout is taller than wide — iOS only; a Mac window keeps its column
+    /// whatever its shape.
+    private var paneAtFoot: Bool {
+        #if os(iOS)
+        return wideLayoutSize.height > wideLayoutSize.width
+        #else
+        return false
+        #endif
     }
 
     /// The item view's middle and right: its header where the grid's was,
@@ -869,25 +935,42 @@ struct GalleryView: View {
         ViewThatFits(in: .horizontal) {
             fullHeaderRow(tight: false)
             fullHeaderRow(tight: true)
+            // #45: the last resort, the tight row without its search field —
+            // the iPhone Duo's inner display gives the grid a 400–470 pt
+            // column beside the sidebar and pane, which neither row above
+            // fits. Chosen by the space, never the device: the phone-portrait
+            // header has no search either, by decision (2026-09-08).
+            fullHeaderRow(tight: true, search: false)
+            // …and without the title, which the lit Gallery tab already
+            // says: the Duo held sideways leaves the grid ~340 pt.
+            fullHeaderRow(tight: true, search: false, title: false)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
     }
 
-    private func fullHeaderRow(tight: Bool) -> some View {
+    private func fullHeaderRow(tight: Bool, search: Bool = true, title: Bool = true) -> some View {
         HStack(spacing: 10) {
             libraryButton
 
             Spacer(minLength: 0)
 
-            Text("Gallery")
-                .font(.system(size: 20, weight: .bold))
+            if title {
+                // One line, so ViewThatFits measures it whole rather than
+                // letting a squeezed row wrap it letter by letter.
+                Text("Gallery")
+                    .font(.system(size: 20, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
 
             Spacer(minLength: 0)
 
             // Search
-            SceneSearchField(text: $query.text, placeholder: "Search titles, tags, in frame")
-                .frame(minWidth: 120, idealWidth: tight ? 120 : 190, maxWidth: 190)
+            if search {
+                SceneSearchField(text: $query.text, placeholder: "Search titles, tags, in frame")
+                    .frame(minWidth: 120, idealWidth: tight ? 120 : 190, maxWidth: 190)
+            }
 
             // Sort menu
             sortControl

@@ -253,18 +253,35 @@ final class CameraController: NSObject, ObservableObject {
 
     private let sessionQueue = DispatchQueue(label: "com.letslapse.capture")
 
+    /// The one rotation source for this camera (#44): preview and capture
+    /// angles from an `AVCaptureDevice.RotationCoordinator` bound to the live
+    /// device and the preview layer. Main-thread only — see `CaptureRotation`
+    /// for the audit of everything that reads it.
+    let rotation = CaptureRotationTracker(label: "capture")
+
+    /// The tracker's angles, published so the capture screen re-lays its
+    /// letterbox, overlays and Level against them.
+    @Published private(set) var rotationAngles: CaptureRotationTracker.Angles = .initial
+    /// Whether `rotationAngles` comes from a rotation coordinator rather than
+    /// the no-camera fallback. Only a coordinator's preview angle knows a
+    /// display whose reference is not the camera's (the Duo's inner screen),
+    /// so the Level takes its interface turn from it only then.
+    @Published private(set) var rotationIsCoordinated = false
+
     #if os(iOS)
-    /// Last known capture orientation, cached so the capture queue can read it
-    /// without touching `UIApplication`/`UIScene`/`UIDevice` — those are
-    /// main-thread-only and crash when read from `sessionQueue` (e.g. the
-    /// interval timer tick). Seeded by `setVideoOrientation` when the capture
-    /// screen appears, then kept fresh on every rotation by the lightweight
-    /// `updateCaptureOrientation`; lock-protected for cross-thread reads.
+    /// Last known capture angle, cached so the capture queue can read it
+    /// without touching the main-thread-only tracker or UIKit — reading those
+    /// from `sessionQueue` (e.g. the interval timer tick) crashes. Written on
+    /// the main thread whenever the tracker's capture angle changes;
+    /// lock-protected for cross-thread reads.
     private let orientationLock = NSLock()
-    private var _latestCaptureOrientation: AVCaptureVideoOrientation = .portrait
+    private var _latestCaptureAngle: CGFloat = CaptureRotationTracker.Angles.initial.capture
+    private var latestCaptureAngle: CGFloat {
+        get { orientationLock.lock(); defer { orientationLock.unlock() }; return _latestCaptureAngle }
+        set { orientationLock.lock(); _latestCaptureAngle = newValue; orientationLock.unlock() }
+    }
     private var latestCaptureOrientation: AVCaptureVideoOrientation {
-        get { orientationLock.lock(); defer { orientationLock.unlock() }; return _latestCaptureOrientation }
-        set { orientationLock.lock(); _latestCaptureOrientation = newValue; orientationLock.unlock() }
+        CaptureRotation.pose(forAngle: latestCaptureAngle)
     }
 
     /// Orientation locked at `startRecording` for every segment of the
@@ -278,7 +295,20 @@ final class CameraController: NSObject, ObservableObject {
     private let photoOutput = AVCapturePhotoOutput()
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
-    private var videoDevice: AVCaptureDevice?
+    private var videoDevice: AVCaptureDevice? {
+        didSet {
+            #if os(iOS)
+            // Every input swap — configure, lens hand-off, the DNG path's
+            // physical constituent — rebinds the rotation coordinator, which
+            // is per device.
+            guard videoDevice !== oldValue else { return }
+            let device = videoDevice
+            DispatchQueue.main.async { [weak self] in
+                self?.rotation.attach(device: device)
+            }
+            #endif
+        }
+    }
     /// The device lens stops derive from and the standard world captures
     /// through: the virtual multi-cam where the hardware has one, else the
     /// plain wide/default device. Chosen once at configure. DNG work swaps
@@ -685,6 +715,9 @@ final class CameraController: NSObject, ObservableObject {
     private var activeSequenceDirectory: URL?
     private var activeSequenceStartedAt: Date?
     private var activeSegmentStartedAt: Date?
+    /// The connection angle the open segment was started at, checked against
+    /// the finished file's header (#44). sessionQueue-confined.
+    private var activeSegmentExpectedRotation: Int?
     /// When the segment's writer reported its first frame — the honest start
     /// stamp for the sidecar, where `activeSegmentStartedAt` is taken before
     /// `startRecording` and runs early by the writer's spin-up time.
@@ -963,8 +996,14 @@ final class CameraController: NSObject, ObservableObject {
     /// in layer coordinates and only the layer knows the letterboxing, the
     /// mirroring and the rotation between what is on screen and what the
     /// sensor sees — so it does the conversion (see `focusPreview`).
-    /// Main-thread only.
-    weak var previewLayer: AVCaptureVideoPreviewLayer?
+    /// Main-thread only. Also what the rotation coordinator measures the
+    /// display against.
+    weak var previewLayer: AVCaptureVideoPreviewLayer? {
+        didSet {
+            guard previewLayer !== oldValue else { return }
+            rotation.attach(previewLayer: previewLayer)
+        }
+    }
     #endif
     @Published var lockedISO: Float = 0
     @Published var lockedShutterSeconds: Double = 0
@@ -1496,6 +1535,23 @@ final class CameraController: NSObject, ObservableObject {
     override init() {
         super.init()
         restoreRememberedSettings()
+        rotation.onChange = { [weak self] angles in
+            guard let self else { return }
+            #if os(iOS)
+            // The cache the capture queue reads. Only the cache — output
+            // connections are turned at each run's start (and re-asserted per
+            // segment/tick with the run-locked value), never mid-run.
+            self.latestCaptureAngle = angles.capture
+            #endif
+            // Deferred a turn: the tracker publishes from inside the preview's
+            // `makeUIView`/`didMoveToWindow`, and an ObservableObject must not
+            // change in the middle of a SwiftUI update.
+            let coordinated = self.rotation.isCoordinated
+            DispatchQueue.main.async {
+                self.rotationAngles = angles
+                self.rotationIsCoordinated = coordinated
+            }
+        }
     }
 
     /// Seed the capture settings from the previous shoot when "Remember
@@ -4580,53 +4636,36 @@ final class CameraController: NSObject, ObservableObject {
         return false
     }
 
-    /// Point the movie and photo output connections at `orientation` so
-    /// recordings and stills are written the right way up. Called once when the
-    /// capture screen appears — the connection + stabilization pass is safe
-    /// before capture starts, but stalled the live source when driven per
-    /// rotation (a7bab45). Mid-session rotations go through the cache-only
-    /// `updateCaptureOrientation` instead; each capture run re-asserts its
-    /// output connection from the cache at start.
-    func setVideoOrientation(_ orientation: AVCaptureVideoOrientation) {
-        LLog("setVideoOrientation(\(orientation.rawValue)) [outputs+stabilization]")
+    /// Turn the movie and photo output connections to the rotation
+    /// coordinator's capture angle so recordings and stills are written the
+    /// right way up, and set stabilization. Called once when the capture
+    /// screen appears — the connection + stabilization pass is safe before
+    /// capture starts, but stalled the live source when driven per rotation
+    /// (a7bab45). Mid-session rotations only move the cached angle (see
+    /// `rotation.onChange`); each capture run re-asserts its output
+    /// connection from the cache at start.
+    func prepareOutputRotation() {
         #if os(iOS)
-        // Cache the interface-derived orientation so capture-queue work
-        // (interval tick, segment/blend start) never has to read UIKit.
-        latestCaptureOrientation = orientation
+        rotation.refresh()
+        let angle = rotation.angles.capture
+        latestCaptureAngle = angle
+        LLog("prepareOutputRotation(\(Int(angle))°) [outputs+stabilization]")
         #endif
         sessionQueue.async {
             #if os(iOS)
-            let connections = [
-                self.movieOutput.connection(with: .video),
-                self.photoOutput.connection(with: .video),
-            ]
-            for connection in connections {
-                if connection?.isVideoOrientationSupported == true {
-                    connection?.videoOrientation = orientation
-                }
-            }
-            #else
-            _ = orientation
+            CaptureRotation.apply(angle, to: self.movieOutput.connection(with: .video))
+            CaptureRotation.apply(angle, to: self.photoOutput.connection(with: .video))
             #endif
             self.applyVideoStabilization()
         }
     }
 
     #if os(iOS)
-    /// Refresh the cached capture orientation only — no output-connection or
-    /// stabilization work, so it is safe on every rotation mid-session (the
-    /// full reconfigure in `setVideoOrientation` stalled the live source when
-    /// driven per rotation; see a7bab45). Output connections are (re)asserted
-    /// from this cache at each capture-run start.
-    func updateCaptureOrientation(_ orientation: AVCaptureVideoOrientation) {
-        LLog("updateCaptureOrientation(\(orientation.rawValue)) [cache only]")
-        latestCaptureOrientation = orientation
-    }
-
     /// The orientation to bake into recordings/stills right now. Returns the
-    /// cached orientation (updated on the main thread by `setVideoOrientation`
-    /// and `updateCaptureOrientation`) rather than reading UIKit — this is
-    /// called from `sessionQueue`, where UIKit access is illegal and crashes.
+    /// cached capture angle as a pose (moved on the main thread whenever the
+    /// rotation coordinator's capture angle changes) rather than reading the
+    /// tracker or UIKit — this is called from `sessionQueue`, where both are
+    /// off limits.
     private func captureOrientation() -> AVCaptureVideoOrientation {
         latestCaptureOrientation
     }
@@ -6745,10 +6784,9 @@ final class CameraController: NSObject, ObservableObject {
         // A new segment reuses the movie output connection; re-assert the
         // run-locked orientation so a fresh connection never records the wrong
         // way up and mid-run rotation can't flip later segments.
-        if let connection = movieOutput.connection(with: .video),
-           connection.isVideoOrientationSupported {
-            connection.videoOrientation = activeSequenceOrientation ?? captureOrientation()
-        }
+        CaptureRotation.apply(
+            CaptureRotation.angle(for: activeSequenceOrientation ?? captureOrientation()),
+            to: movieOutput.connection(with: .video))
         #endif
         applyVideoStabilization()
         publishFormat()
@@ -6785,9 +6823,22 @@ final class CameraController: NSObject, ObservableObject {
         activeRecordingFrameRate = frameRate
         activeRecordingResolution = resolution
         #if os(iOS)
+        // Once more, last thing before the file opens. A burst segment is a
+        // format switch, and assigning `activeFormat` rebuilds the capture
+        // pipeline: a turn written to the movie connection before the switch
+        // had landed did not survive it, so burst files came out at the right
+        // size and rate with no rotation in their header (field report, #44).
+        // Asserted here, after the focus check gave the commit time to land,
+        // it is the value `startRecording` actually stamps.
+        let segmentAngle = CaptureRotation.angle(for: activeSequenceOrientation ?? captureOrientation())
+        let movieConnection = movieOutput.connection(with: .video)
+        let rotationHeld = CaptureRotation.apply(segmentAngle, to: movieConnection)
+        activeSegmentExpectedRotation = Int(segmentAngle)
         LLog("segment \(String(format: "%03d", index)) start: running=\(session.isRunning)"
             + " interrupted=\(session.isInterrupted) inputs=\(session.inputs.count)"
-            + " fps=\(frameRate) \(resolution.label)")
+            + " fps=\(frameRate) \(resolution.label)"
+            + " rotation=\(Int(segmentAngle))° conn=\(CaptureRotation.describe(movieConnection))"
+            + (rotationHeld ? "" : " UNSUPPORTED"))
         #else
         LLog("segment \(String(format: "%03d", index)) start: running=\(session.isRunning)"
             + " inputs=\(session.inputs.count) fps=\(frameRate) \(resolution.label)")
@@ -6852,6 +6903,18 @@ final class CameraController: NSObject, ObservableObject {
                 format: "segment %03d honest: %.3f +%.3fs (bracket %.3f–%.3f)",
                 index, recordedStart, recordedDuration, relativeStart, relativeEnd))
         }
+        #if os(iOS)
+        // What the header says against what the run asked for — the check the
+        // burst-rotation field report (#44) had to be made by eye.
+        if let written = timing.rotationDegrees {
+            let expected = activeSegmentExpectedRotation
+            let matches = expected.map { CaptureRotation.quarterTurn(CGFloat($0)) == CGFloat(written) } ?? true
+            LLog("segment \(String(format: "%03d", index)) rotation: written \(written)°"
+                + (expected.map { " expected \($0)°" } ?? "")
+                + (matches ? "" : " MISMATCH"))
+        }
+        activeSegmentExpectedRotation = nil
+        #endif
         if let measured = timing.measuredFrameRate {
             // asked vs measured is the 98.14-for-100 gap; settle is how much
             // of it was the switch still landing inside this file.
@@ -6876,6 +6939,17 @@ final class CameraController: NSObject, ObservableObject {
         var measuredFrameRate: Double?
         var steadyFrameRate: Double?
         var settleSeconds: Double?
+        /// The display rotation the file's `preferredTransform` carries, as a
+        /// connection angle (0/90/180/270) — the burst-rotation check.
+        var rotationDegrees: Int?
+    }
+
+    /// The connection angle a movie's `preferredTransform` records. A
+    /// connection at 0° writes identity; 90° (portrait) writes a quarter turn
+    /// clockwise, which `atan2(b, a)` reads as +90.
+    static func connectionAngle(ofTransform transform: CGAffineTransform) -> Int {
+        let degrees = atan2(transform.b, transform.a) * 180 / .pi
+        return Int(CaptureRotation.quarterTurn(degrees))
     }
 
     /// Timing of a finished segment file — the QuickTime header's own answers,
@@ -6896,9 +6970,11 @@ final class CameraController: NSObject, ObservableObject {
             else { return }
             let seconds = duration.seconds
             box.timing.duration = seconds
-            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-                  let measured = try? await track.load(.nominalFrameRate), measured > 0
-            else { return }
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return }
+            if let transform = try? await track.load(.preferredTransform) {
+                box.timing.rotationDegrees = Self.connectionAngle(ofTransform: transform)
+            }
+            guard let measured = try? await track.load(.nominalFrameRate), measured > 0 else { return }
             box.timing.measuredFrameRate = Double(measured)
             guard let settle = settlePoint(in: headFrameDurations(asset, track)) else { return }
             let remaining = seconds - settle.seconds
@@ -7299,10 +7375,9 @@ final class CameraController: NSObject, ObservableObject {
                 #if os(iOS)
                 // Per-tick re-assert is cheap and heals any connection rebuild
                 // mid-run; the value stays run-locked.
-                if let connection = self.photoOutput.connection(with: .video),
-                   connection.isVideoOrientationSupported {
-                    connection.videoOrientation = runOrientation
-                }
+                CaptureRotation.apply(
+                    CaptureRotation.angle(for: runOrientation),
+                    to: self.photoOutput.connection(with: .video))
                 #endif
                 let settings = self.runStillsHEIC
                     ? AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
@@ -8836,10 +8911,9 @@ final class CameraController: NSObject, ObservableObject {
             // One orientation for the run, set after the preset switch (which
             // rebuilds the photo connection) — the same rule the interval and
             // DNG paths follow.
-            if let connection = self.photoOutput.connection(with: .video),
-               connection.isVideoOrientationSupported {
-                connection.videoOrientation = self.captureOrientation()
-            }
+            CaptureRotation.apply(
+                CaptureRotation.angle(for: self.captureOrientation()),
+                to: self.photoOutput.connection(with: .video))
 
             self.photoDirectory = directory
             self.photoURLs = []
@@ -10757,10 +10831,9 @@ final class CameraController: NSObject, ObservableObject {
             // interval tick orients each photo. Buffers must keep one size and
             // orientation per run; rotating the device mid-run keeps the
             // locked framing rather than resizing frames under the blender.
-            if let connection = output.connection(with: .video),
-               connection.isVideoOrientationSupported {
-                connection.videoOrientation = self.captureOrientation()
-            }
+            CaptureRotation.apply(
+                CaptureRotation.angle(for: self.captureOrientation()),
+                to: output.connection(with: .video))
             #endif
             // A blend run is a timelapse like any other: focus stops at the
             // shutter press and stays stopped. A ramped run swapped lenses
@@ -10917,10 +10990,9 @@ final class CameraController: NSObject, ObservableObject {
         // rebuild the photo connection. Apple stamps TIFF tag 274 from this
         // value into every pass-through DNG, and CIRAWFilter bakes it into
         // the decoded working image for authored blends.
-        if let connection = photoOutput.connection(with: .video),
-           connection.isVideoOrientationSupported {
-            connection.videoOrientation = captureOrientation()
-        }
+        CaptureRotation.apply(
+            CaptureRotation.angle(for: captureOrientation()),
+            to: photoOutput.connection(with: .video))
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("liveblend-dng-\((self.runIdentity.current ?? self.runIdentity.mint()).uuidString)")
         do {
@@ -11164,14 +11236,12 @@ final class CameraController: NSObject, ObservableObject {
 }
 
 #if os(iOS)
-func currentCaptureOrientation() -> AVCaptureVideoOrientation {
-    effectiveCaptureOrientation(interface: currentInterfaceOrientation())
-}
-
 /// The foreground scene's interface orientation — which way the chrome is
 /// drawn, rotation lock included; portrait only when no scene is in front at
 /// all. The shutter cluster pins itself to the home-indicator edge with it,
-/// and the level draws its reference by it.
+/// and the level draws its reference by it until a rotation coordinator is
+/// answering. Layout only: nothing that turns a camera connection reads this
+/// any more — that is `CaptureRotation` (#44).
 ///
 /// An *inactive* foreground scene counts: it is still drawn in its own
 /// orientation. The scene is inactive while the app launches (the capture
@@ -11185,49 +11255,6 @@ func currentInterfaceOrientation() -> UIInterfaceOrientation {
     let scene = scenes.first { $0.activationState == .foregroundActive }
         ?? scenes.first { $0.activationState == .foregroundInactive }
     return scene?.interfaceOrientation ?? .portrait
-}
-
-/// Map an interface orientation to a capture orientation. Straight case-for-case
-/// (UIInterfaceOrientation and AVCaptureVideoOrientation share raw values for
-/// the same physical orientation). Used for the preview and as the seed/fallback
-/// for capture tagging when the physical pose is unknown.
-func effectiveCaptureOrientation(interface: UIInterfaceOrientation) -> AVCaptureVideoOrientation {
-    switch interface {
-    case .landscapeLeft:
-        return .landscapeLeft
-    case .landscapeRight:
-        return .landscapeRight
-    case .portraitUpsideDown:
-        return .portraitUpsideDown
-    default:
-        return .portrait
-    }
-}
-
-/// Map the physical device orientation to a capture orientation — what the
-/// system camera tags with, so captures come out right even under the system
-/// rotation lock (where the interface never rotates). nil for faceUp/faceDown/
-/// unknown: the caller keeps the last meaningful pose. Note the landscape
-/// inversion — UIDeviceOrientation.landscapeLeft (home side right) is the same
-/// physical pose as AVCaptureVideoOrientation.landscapeRight.
-func effectiveCaptureOrientation(device: UIDeviceOrientation) -> AVCaptureVideoOrientation? {
-    switch device {
-    case .portrait:
-        return .portrait
-    case .portraitUpsideDown:
-        return .portraitUpsideDown
-    case .landscapeLeft:
-        return .landscapeRight
-    case .landscapeRight:
-        return .landscapeLeft
-    default:
-        return nil
-    }
-}
-
-#else
-func currentCaptureOrientation() -> AVCaptureVideoOrientation {
-    .landscapeRight
 }
 #endif
 

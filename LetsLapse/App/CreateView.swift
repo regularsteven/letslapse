@@ -147,10 +147,29 @@ struct CreateView: View {
         var allowsMultipleSelection: Bool { self == .stills }
     }
 
-    private let effectColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12),
-    ]
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
+
+    /// The wide layout (#45): a regular-width window — the iPhone Duo's inner
+    /// screen and iPad in either orientation, and a wide-enough iPad split —
+    /// lays the four effect cards out in one row and the source rows in two
+    /// cards side by side, so the whole screen fits without scrolling. The
+    /// size class decides, the same rule the Gallery's three panes use, never
+    /// the device model: a Duo folded to its outer screen, an iPhone and a
+    /// narrow iPad split are compact and keep the two-by-two grid and the one
+    /// list. The Mac keeps the layout it has.
+    private var isWide: Bool {
+        #if os(iOS)
+        return horizontalSizeClass == .regular
+        #else
+        return false
+        #endif
+    }
+
+    private var effectColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 12), count: isWide ? 4 : 2)
+    }
 
     var body: some View {
         ScrollView {
@@ -208,7 +227,7 @@ struct CreateView: View {
                         Button {
                             start(effect)
                         } label: {
-                            EffectCard(effect: effect)
+                            EffectCard(effect: effect, isWide: isWide)
                         }
                         .buttonStyle(.plain)
                     }
@@ -396,46 +415,72 @@ struct CreateView: View {
 
     // MARK: - Rows
 
+    /// The seven rows: one card on a compact screen; on a wide one two cards
+    /// side by side, 50/50 — what you make from (record, import) on the left,
+    /// what you manage (ladders, presets, Shape-mation) on the right. Each row
+    /// carries its own sheet, so the split moves rows, never presentations.
+    @ViewBuilder
     private var sourceRows: some View {
-        VStack(spacing: 0) {
-            Button {
-                captureIntent = CaptureIntent()
-                showCapture = true
-            } label: {
-                SourceRow(
-                    icon: "record.circle",
-                    iconColor: LL.accent,
-                    title: "Record now",
-                    isProminent: true
-                )
+        if isWide {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(spacing: 0) {
+                    makeRows
+                }
+                .llCard(cornerRadius: 18)
+                .frame(maxWidth: .infinity)
+                VStack(spacing: 0) {
+                    manageRows
+                }
+                .llCard(cornerRadius: 18)
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
-
-            Divider().padding(.leading, 58)
-
-            importVideoRow
-
-            Divider().padding(.leading, 58)
-
-            importPhotosRow
-
-            Divider().padding(.leading, 58)
-
-            importProjectRow
-
-            Divider().padding(.leading, 58)
-
-            laddersRow
-
-            Divider().padding(.leading, 58)
-
-            presetsRow
-
-            Divider().padding(.leading, 58)
-
-            shapemationRow
+        } else {
+            VStack(spacing: 0) {
+                makeRows
+                rowDivider
+                manageRows
+            }
+            .llCard(cornerRadius: 18)
         }
-        .llCard(cornerRadius: 18)
+    }
+
+    private var rowDivider: some View {
+        Divider().padding(.leading, 58)
+    }
+
+    @ViewBuilder
+    private var makeRows: some View {
+        recordNowRow
+        rowDivider
+        importVideoRow
+        rowDivider
+        importPhotosRow
+        rowDivider
+        importProjectRow
+    }
+
+    @ViewBuilder
+    private var manageRows: some View {
+        laddersRow
+        rowDivider
+        presetsRow
+        rowDivider
+        shapemationRow
+    }
+
+    private var recordNowRow: some View {
+        Button {
+            captureIntent = CaptureIntent()
+            showCapture = true
+        } label: {
+            SourceRow(
+                icon: "record.circle",
+                iconColor: LL.accent,
+                title: "Record now",
+                isProminent: true
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     /// The Shape-mation sheet (`ShapemationHomeView`): find shapes across the
@@ -809,6 +854,9 @@ private struct MediaImportCard: View {
 
 private struct EffectCard: View {
     var effect: CreateEffect
+    /// Four to a row (#45): the card is narrower than the phone's two-up, so
+    /// its subtitle gets a third line rather than an ellipsis.
+    var isWide = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -821,10 +869,10 @@ private struct EffectCard: View {
             Text(effect.subtitle)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .lineLimit(isWide ? 3 : 2)
                 .multilineTextAlignment(.leading)
                 .padding(.top, 2)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: isWide ? 44 : 30, alignment: .topLeading)
         }
         .padding(14)
         .llCard(cornerRadius: 18)

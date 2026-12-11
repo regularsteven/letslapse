@@ -20,14 +20,15 @@ struct VideoEditorWindowRequest: Hashable, Codable {
 /// and that frame renders through the current controls, which is the whole
 /// point: seeing what an edit does to the footage, not to one thumbnail.
 ///
-/// The Editor page has the photo editor's three dressings, chosen from the
-/// container's size and shape (`editorLayout(for:)`): the phone's bottom
-/// stack over a player that has the whole screen (boards 2a / 6a — iPad
-/// portrait follows it), the landscape iPad's floating card beside an
-/// anchored player (5a / 6b), and the rail beside the player (3b / 6c on the
-/// Mac, drawn dark on a landscape iPhone). The Text page keeps the older
-/// split: past `wideLayoutThreshold` a side rail, below it the player pinned
-/// above a scrolling control stack. A panel opens on a snapshot of the grade
+/// The Editor page has the photo editor's dressings, chosen from the
+/// container's size and size classes (`editorLayout(for:)`): the phone's
+/// bottom stack over a player that has the whole screen (boards 2a / 6a —
+/// iPad and the iPhone Duo's inner screen follow it in both orientations
+/// since #45), and the rail beside the player (3b / 6c on the Mac, drawn
+/// dark on a compact-height iPhone). The landscape iPad's floating card
+/// (5a / 6b) is retired. The Text page keeps the older split: a side rail
+/// where `usesSideRail(in:)` says so, otherwise the player pinned above a
+/// scrolling control stack. A panel opens on a snapshot of the grade
 /// and its ✓ / ✕ keep or restore it (`openPanel(for:)`, `commitPanel`,
 /// `cancelPanel`).
 ///
@@ -40,6 +41,9 @@ struct VideoEditorWindowRequest: Hashable, Codable {
 struct VideoEditorView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
     @ObservedObject private var presetStore = CustomPresetStore.shared
 
     let captureID: UUID
@@ -159,14 +163,16 @@ struct VideoEditorView: View {
 
     /// Which of the three Editor-page dressings the container gets.
     private enum EditorLayout {
-        /// 2a / 6a: the phone — every iPhone portrait, Slide Over, a narrow
-        /// split.
+        /// 2a / 6a: the phone column — every iPhone portrait, Slide Over, a
+        /// narrow split, and since #45 iPad and the Duo's inner screen in
+        /// both orientations.
         case phone
-        /// 5a / 6b: iPad landscape — the floating card.
+        /// 5a / 6b: the landscape iPad's floating card — retired by #45 (the
+        /// iPad takes the phone's column) and no longer chosen; deletion
+        /// owed once the field test signs the change off.
         case floating
-        /// 3b / 6c: the Mac, and the dark rail of a landscape iPhone, a wide
-        /// split and iPad portrait (settled 2026-09-13: wide enough for a
-        /// rail, too tall for the sheet to reach the picture).
+        /// 3b / 6c: the Mac, and the dark rail of a compact-height iPhone
+        /// (a landscape iPhone, a Duo folded and turned).
         case rail
     }
 
@@ -214,19 +220,28 @@ struct VideoEditorView: View {
     }
 
     /// Which Editor-page layout a container gets — the photo editor's rule,
-    /// verbatim. Width AND shape, because the touch layouts are about where
-    /// the hand is: a landscape iPad is the floating card (5a); anything
-    /// else at least `wideLayoutThreshold` wide — a landscape iPhone, a wide
-    /// split, iPad portrait — is the dark rail; the rest — every iPhone
-    /// portrait, Slide Over — is the phone's bottom stack (2a). No idiom
-    /// check anywhere: the size decides. The Mac is always the rail.
+    /// verbatim. The Mac is always the rail. On iOS the phone's single
+    /// column (2a) everywhere the height allows it, iPad and the iPhone
+    /// Duo's inner screen included in both orientations (#45: a wider
+    /// screen means a bigger player, not more columns); only a
+    /// compact-height container keeps the dark rail. `.floating` (5a / 6b)
+    /// is retired by #45 and no longer chosen — see the photo editor.
     private func editorLayout(for size: CGSize) -> EditorLayout {
         #if os(macOS)
         return .rail
         #else
-        if size.width >= 900, size.width > size.height { return .floating }
-        if size.width >= wideLayoutThreshold { return .rail }
-        return .phone
+        return usesSideRail(in: size) ? .rail : .phone
+        #endif
+    }
+
+    /// Whether the player shares the width with a side rail — the photo
+    /// editor's `usesSideRail(in:)`, verbatim.
+    private func usesSideRail(in size: CGSize) -> Bool {
+        guard size.width >= wideLayoutThreshold else { return false }
+        #if os(iOS)
+        return verticalSizeClass == .compact
+        #else
+        return true
         #endif
     }
 
@@ -243,7 +258,7 @@ struct VideoEditorView: View {
                     case .floating: if isClearPreview { clearPreviewBody } else { floatingEditorBody(in: proxy.size) }
                     case .rail: if isClearPreview { clearPreviewBody } else { railBody(in: proxy.size) }
                     }
-                } else if proxy.size.width >= wideLayoutThreshold {
+                } else if usesSideRail(in: proxy.size) {
                     railBody(in: proxy.size)
                 } else {
                     stackedBody(in: proxy.size)
