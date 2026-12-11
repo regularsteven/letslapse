@@ -13,8 +13,8 @@ live inline.
 
 ### Editor zoom on UIScrollView (#46) — spike passed on the phone; owed: device, iPad, Mac, then delete the hand-built path
 
-**Raised:** 2026-12-11 (Readia backlog #46; spike on `spike/46-uiscrollview-zoom`,
-uncommitted) · **Size:** small–medium · owner: `App/PictureZoomScroller.swift`,
+**Raised:** 2026-12-11 (Readia backlog #46; spike on `spike/46-uiscrollview-zoom`)
+· **Size:** small–medium · owner: `App/PictureZoomScroller.swift`,
 `App/PhotoViewerView.swift`, `App/PhotoDetailZoom.swift` · detail:
 `docs/picture-zoom-scrollview-spike.md`
 
@@ -30,6 +30,41 @@ Owed before it ships:
   `MagnifyGesture`.
 - Once signed off, delete the iOS hand-built path (`PicturePinchGesture`, the
   hand-built pan, `LL_ZOOM_ENGINE`).
+- Device round 1 (2026-12-11) fixed the badge and the stale, flatter
+  rectangle. See the spike doc's "Device feedback". Re-check both on the
+  device: a LetsLapse DNG's ceiling should read about 160–250%, and a pinch
+  out from 140% should leave no rectangle.
+
+### The detail patch under masked grades and text (#46 follow-up)
+
+**Raised:** 2026-12-11 · **Size:** medium · owner: `App/PhotoPreset.swift`
+(`PhotoGrader.renderDetail`), `App/Overlay/SceneAwareCompositor.swift`,
+`App/PhotoViewerView.swift` (`previewCompositesOverPicture`)
+
+The zoomed editor's full-resolution patch is now the whole frame's grade over a
+window. Vignette, local tone, dehaze, HSL, the LUT and the pinned white all
+match the preview within about one level. It still draws none of what the
+preview composites on top: masked grades, text layers, the region tint. So
+while any of those is on the picture, the editor asks for no patch, and the
+zoomed view is the soft 2000-px preview. The fix is to composite the patch in
+the frame's own space. `SceneAwareCompositor.composited` would take the frame's
+extent apart from the image's (masks are scaled to it, text is rasterised at
+the frame's size), and its guided edge refinement would need a margin of 3.2%
+of the long edge. `LL_ZOOMLOG`'s parity line is the check.
+
+### A dark last row on the editor's 2000-px preview
+
+**Raised:** 2026-12-11 (found by the #46 parity bench) · **Size:** small ·
+owner: `App/PhotoPreset.swift` (`engineRenderFlat`, the reduced decode)
+
+On a 5716×2924 JPEG graded with a vignette and dehaze, the preview's bottom
+row read 2.1 against the full-resolution patch's 102, which is close to black.
+It shows as a one-pixel dark line along the picture's foot when zoomed in.
+Suspected cause: a reduced decode whose height lands on a fraction
+(2924 × 2000/5716 = 1023.09). The last row may be a partial pixel composited
+over nothing, or dehaze's dark channel may read past the edge. Check with
+`LL_ZOOMLOG=1`, a zoom to the foot, and `Logs/zoom-under.png`, with and
+without dehaze.
 
 ### Wide layout (#45) — owed after the field test: delete the floating editor, decide the Duo tab bar and the Gallery pinch
 

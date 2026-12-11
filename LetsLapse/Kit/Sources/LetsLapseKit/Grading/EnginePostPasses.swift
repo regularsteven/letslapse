@@ -22,13 +22,21 @@ public enum EnginePostPasses {
     }
 
     /// `image` with the recipe's post-engine controls applied.
+    ///
+    /// `dehazeAirlight` and `dehazeLongEdge` are for a piece of a picture —
+    /// see `Dehaze.apply`. HSL and the LUT are per-pixel and need nothing
+    /// to be applied to a piece; dehaze is the one pass here measured over
+    /// the whole frame.
     public static func apply(
-        _ image: CIImage, recipe: GradeRecipe, context: CIContext? = nil
+        _ image: CIImage, recipe: GradeRecipe, context: CIContext? = nil,
+        dehazeAirlight: Double? = nil, dehazeLongEdge: Double? = nil
     ) -> CIImage {
         guard isNeeded(recipe) else { return image }
         var out = image
         if abs(recipe.dehaze) > 1e-6,
-           let hazed = Dehaze.apply(out, amount: Double(recipe.dehaze), context: context) {
+           let hazed = Dehaze.apply(
+            out, amount: Double(recipe.dehaze), context: context,
+            airlight: dehazeAirlight, longEdge: dehazeLongEdge) {
             out = hazed
         }
         // HSL after dehaze: the panel judges colours as the picture shows

@@ -93,6 +93,14 @@ struct PictureZoomScroller: UIViewRepresentable {
             guard next != configured else { return }
             let fitChanged = configured?.fit != next.fit
             configured = next
+            #if DEBUG
+            if Self.logsPinch {
+                LLog(String(format: "zoom: geometry — source %.0f×%.0f px at %.0f×, pane %.0f×%.0f pt, fit %.1f×%.1f pt, 1:1 at scale %.3f, ceiling %.3f",
+                            geometry.source.width, geometry.source.height, geometry.displayScale,
+                            geometry.container.width, geometry.container.height,
+                            next.fit.width, next.fit.height, geometry.oneToOne, next.maximum))
+            }
+            #endif
             isApplying = true
             scroll.minimumZoomScale = 1
             scroll.maximumZoomScale = max(1, next.maximum)

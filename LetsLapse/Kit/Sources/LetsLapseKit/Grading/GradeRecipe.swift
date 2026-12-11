@@ -210,6 +210,16 @@ public struct GradeReference: Sendable, Equatable {
     /// are input pixels. Defaults to false (scene-referred) so every
     /// hand-built reference — and every raw decode — keeps the look it had.
     public var displayReferred: Bool
+    /// Where this texture sits in the whole picture, when it is a piece of
+    /// one: the whole frame's rect in the texture's own pixels — so its
+    /// origin is minus the piece's. Nil, every whole-frame caller, means the
+    /// texture is the picture. The vignette is the one pass measured from
+    /// the frame's centre and corners rather than from a pixel's neighbours;
+    /// the editor's detail patch sets this so the vignette it shows is the
+    /// picture's and not one of its own, centred on the patch (#46: a patch
+    /// over the middle of a vignetted frame came out 9 levels darker, its
+    /// top edge 33).
+    public var frameRect: CGRect?
 
     public init(
         asShotTemperatureK: Double = 6500,
@@ -217,7 +227,8 @@ public struct GradeReference: Sendable, Equatable {
         longEdge: Double = 0,
         sourceURL: URL? = nil,
         decodePath: RawDecodePath = .bradfordAdaptation,
-        displayReferred: Bool = false
+        displayReferred: Bool = false,
+        frameRect: CGRect? = nil
     ) {
         self.asShotTemperatureK = asShotTemperatureK
         self.asShotTint = asShotTint
@@ -225,5 +236,6 @@ public struct GradeReference: Sendable, Equatable {
         self.sourceURL = sourceURL
         self.decodePath = decodePath
         self.displayReferred = displayReferred
+        self.frameRect = frameRect
     }
 }

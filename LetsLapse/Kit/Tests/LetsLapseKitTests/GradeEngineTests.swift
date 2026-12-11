@@ -563,6 +563,43 @@ final class GradeEngineTests: XCTestCase {
         }
     }
 
+    /// A crop graded with `frameRect` shows the picture's vignette — the
+    /// same pixels the whole frame's grade has there — and without it, a
+    /// vignette of its own (#46: the editor's detail patch, 9 levels darker
+    /// than the preview under it and 33 along its top edge).
+    func testVignetteOfACropIsThePicturesVignette() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("no Metal device available") }
+        let engine = try GradeEngine()
+        let width = 128, height = 96
+        let piece = (x: 70, y: 10, width: 48, height: 40)
+        let grey = SIMD3<Float>(0.5, 0.5, 0.5)
+        var recipe = GradeRecipe()
+        recipe.vignette = 0.6
+        let whole = readBack(try engine.makeRenderer(recipe, reference: GradeReference(displayReferred: true))
+            .apply(to: try makeTexture(engine, pixels: uniformPixels(grey, width: width, height: height),
+                                       width: width, height: height)))
+        let cropTexture = try makeTexture(
+            engine, pixels: uniformPixels(grey, width: piece.width, height: piece.height),
+            width: piece.width, height: piece.height)
+        let placed = readBack(try engine.makeRenderer(recipe, reference: GradeReference(
+            displayReferred: true,
+            frameRect: CGRect(x: -piece.x, y: -piece.y, width: width, height: height)))
+            .apply(to: cropTexture))
+        let alone = readBack(try engine.makeRenderer(recipe, reference: GradeReference(displayReferred: true))
+            .apply(to: cropTexture))
+
+        var worstPlaced: Float = 0, worstAlone: Float = 0
+        for y in 0..<piece.height {
+            for x in 0..<piece.width {
+                let truth = Float(whole[((y + piece.y) * width + x + piece.x) * 4])
+                worstPlaced = max(worstPlaced, abs(Float(placed[(y * piece.width + x) * 4]) - truth))
+                worstAlone = max(worstAlone, abs(Float(alone[(y * piece.width + x) * 4]) - truth))
+            }
+        }
+        XCTAssertLessThan(worstPlaced, 1e-3, "a placed crop must carry the picture's vignette")
+        XCTAssertGreaterThan(worstAlone, 0.05, "an unplaced crop vignettes itself — the test must bite")
+    }
+
     /// The signed vignette and its midpoint on a mid-grey frame: darkening
     /// leaves the centre alone and takes the corner down, lightening takes
     /// the same corner up, and a wide midpoint leaves a pixel at 40 % of the

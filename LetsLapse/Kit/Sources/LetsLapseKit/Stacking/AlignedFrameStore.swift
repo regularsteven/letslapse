@@ -77,19 +77,11 @@ public final class StackFrameDecoder {
         ])
     }
 
-    /// A still's size as this decoder will hand it back, without decoding:
-    /// for a raw file the converter's own output extent, never the file's
-    /// header. On iOS, ImageIO reports a DNG at its embedded preview's size —
-    /// 512×384 for LetsLapse's own interval DNGs, 1004×752 for a stacked one
-    /// (the Mac reads both at full size). Alignment sized from the header
-    /// measured 33 MP frames at full size on the 18 Pro and peaked at 6.3 GB
-    /// (2026-12-04).
+    /// A still's size as this decoder will hand it back, without decoding —
+    /// `StillPixelSize`, which says why a raw file is never measured from its
+    /// header.
     public static func pixelSize(of url: URL) -> (width: Int, height: Int)? {
-        if ImportedStills.isRaw(url), let raw = LossyLinearDNG.rawFilter(for: url), let extent = raw.outputImage?.extent,
-           extent.width >= 1, extent.height >= 1 {
-            return (Int(extent.width.rounded()), Int(extent.height.rounded()))
-        }
-        return FramingMeasurement.fullSize(of: url).map { ($0.width, $0.height) }
+        StillPixelSize.of(url).map { (Int($0.width), Int($0.height)) }
     }
 
     /// The decoded image as a Core Image graph, origin at zero.

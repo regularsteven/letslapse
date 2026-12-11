@@ -1465,6 +1465,16 @@ struct ContentView: View {
                 switch look {
                 case "bw":
                     baseline.saturation = -1
+                case "punchy":
+                    // #46's zoom check: a vignette and a dehaze — the two
+                    // controls measured against the whole frame — on top of
+                    // contrast and colour, so a patch graded on its own
+                    // reads as a different picture at a glance.
+                    baseline.vignetteIntensity = 0.6
+                    baseline.dehaze = 0.5
+                    baseline.contrast = 0.25
+                    baseline.saturation = 0.3
+                    baseline.blacks = -0.2
                 case "ramp":
                     var open = PhotoAdjustments.neutral
                     open.exposure = 1.5

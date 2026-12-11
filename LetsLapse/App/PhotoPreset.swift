@@ -376,23 +376,42 @@ enum PhotoGrader {
         ) { renderer in
             let output = try renderer.apply(to: frame.texture, ditherFor8Bit: true)
             // Readback inside the lock: `apply` hands back renderer-owned
-            // scratch, valid only until the renderer's next encode.
-            return try cgImage(from: output, recipe: grade.recipe, decoder: decoder)
+            // scratch, valid only until the renderer's next encode. A dehaze
+            // keeps the airlight it measured, for the detail patch of this
+            // frame in this grade to dehaze against (`wholeFrameAirlight`).
+            return try cgImage(
+                from: output, recipe: grade.recipe, decoder: decoder,
+                keepingAirlightAs: airlightKey(url: url, grade: grade))
         }
     }
 
     /// The engine's output as a CGImage, with the recipe's post-engine
     /// controls (dehaze) run over it first when it has any. The plain
     /// texture readback otherwise — nothing changes for a recipe without them.
+    ///
+    /// A piece of a frame (the detail patch) passes the whole frame's
+    /// `dehazeAirlight` and long edge — see `Dehaze.apply`; a whole frame
+    /// rendered for the editor passes `keepingAirlightAs`, so the piece has
+    /// one to pass.
     private static func cgImage(
         from output: MTLTexture, recipe: GradeRecipe, decoder: LinearFrameDecoder,
-        colorSpace name: CFString = CGColorSpace.displayP3
+        colorSpace name: CFString = CGColorSpace.displayP3,
+        dehazeAirlight: Double? = nil, dehazeLongEdge: Double? = nil,
+        keepingAirlightAs key: String? = nil
     ) throws -> CGImage {
         guard EnginePostPasses.isNeeded(recipe) else {
             return try decoder.cgImage(from: output, colorSpace: name)
         }
+        let input = try decoder.image(from: output)
+        var airlight = dehazeAirlight
+        if airlight == nil, let key, abs(recipe.dehaze) > 1e-6,
+           let measured = Dehaze.airlight(of: input, context: decoder.ciContext) {
+            airlight = measured
+            keepAirlight(measured, as: key)
+        }
         let image = EnginePostPasses.apply(
-            try decoder.image(from: output), recipe: recipe, context: decoder.ciContext)
+            input, recipe: recipe, context: decoder.ciContext,
+            dehazeAirlight: airlight, dehazeLongEdge: dehazeLongEdge)
         guard let space = CGColorSpace(name: name),
               let rendered = decoder.ciContext.createCGImage(
                 image, from: image.extent, format: .RGBA8, colorSpace: space)
@@ -486,6 +505,9 @@ enum PhotoGrader {
     /// noise reduction and sharpening in it are the ones the export will bake.
     static func renderDetail(
         url: URL, preset: PhotoPreset, adjustments: PhotoAdjustments,
+        /// The white the preview under the patch was rendered at — the
+        /// editor's frozen track for this moment.
+        whiteBalance: WhiteBalanceTrack = .asShot,
         center: CGPoint, pixelSize: CGSize
     ) -> DetailPatch? {
         // The rotation inside `adjustments` (the moment's): `center` and the
@@ -498,7 +520,7 @@ enum PhotoGrader {
         guard let decoder = linearDecoder else { return nil }
         guard FrameRotation.isActive(rotationDegrees) else {
             return renderDetailFlat(
-                url: url, preset: preset, adjustments: adjustments,
+                url: url, preset: preset, adjustments: adjustments, whiteBalance: whiteBalance,
                 center: center, pixelSize: pixelSize)
         }
         // The window in the levelled frame, snapped to whole output pixels
@@ -526,7 +548,7 @@ enum PhotoGrader {
         let boundW = (width * scale * cos(theta) + height * scale * sin(theta)) + 8
         let boundH = (width * scale * sin(theta) + height * scale * cos(theta)) + 8
         guard let flat = renderDetailFlat(
-            url: url, preset: preset, adjustments: adjustments,
+            url: url, preset: preset, adjustments: adjustments, whiteBalance: whiteBalance,
             center: sourceCentre, pixelSize: CGSize(width: boundW, height: boundH))
         else { return nil }
         // The flat patch's region says where it actually landed (the frame
@@ -561,28 +583,36 @@ enum PhotoGrader {
                            width: width / probe.width, height: height / probe.height))
     }
 
-    /// The source's pixel size from metadata alone — what the levelled
-    /// detail path measures its window against.
+    /// The source's pixel size without a decode — what the levelled detail
+    /// path measures its window against (`StillPixelSize`: never a DNG's
+    /// header, which on iOS describes its preview).
     private static func sourcePixelSize(url: URL) -> CGSize? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
-              let height = properties[kCGImagePropertyPixelHeight] as? CGFloat
-        else { return nil }
-        let orientation = (properties[kCGImagePropertyOrientation] as? UInt32) ?? 1
-        // 5…8 are the quarter turns, which transpose the decoded frame — and
-        // the project's own turns on top, as every decode applies them.
-        let oriented = orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
-        return QuarterTurns.size(oriented, turnedBy: ProjectOrientation.shared.turns(for: url))
+        StillPixelSize.of(url)
     }
 
+    /// A patch is the whole frame's grade restricted to a window, never a
+    /// grade of its own (#46 — one came out 9 levels darker than the preview
+    /// under it, with a dark band along its top). Four things make it so:
+    /// the white the preview was rendered at; a margin as wide as the widest
+    /// pass the recipe runs (`detailMargin`); the frame's rect handed to the
+    /// engine, so the vignette is measured from the picture's centre and
+    /// corners; and the post passes — HSL, the LUT, and dehaze against the
+    /// whole frame's airlight and reach. What the preview composites on top
+    /// (masked grades, text, the debug tint) a patch does not draw: the
+    /// editor asks for none while there is any.
     private static func renderDetailFlat(
         url: URL, preset: PhotoPreset, adjustments: PhotoAdjustments,
-        center: CGPoint, pixelSize: CGSize
+        whiteBalance: WhiteBalanceTrack, center: CGPoint, pixelSize: CGSize
     ) -> DetailPatch? {
         guard let decoder = linearDecoder else { return nil }
         do {
-            let grade = PhotoGrade(preset: preset, adjustments: adjustments)
+            let grade = PhotoGrade(
+                preset: preset, adjustments: adjustments,
+                whiteBalance: whiteBalance.pinned(forFile: url.lastPathComponent))
+            // Before the frame: a missing airlight is found by rendering the
+            // whole frame, which takes the renderer pool's lock.
+            let airlight = abs(grade.recipe.dehaze) > 1e-6
+                ? wholeFrameAirlight(url: url, grade: grade) : nil
             let frame = try detailFrame(url: url, decoder: decoder, recipe: grade.recipe)
             noteBalanceFallback(decoder, url: url)
             let source = CGSize(width: frame.texture.width, height: frame.texture.height)
@@ -594,21 +624,27 @@ enum PhotoGrader {
             let originY = min(max((center.y * source.height - height / 2).rounded(), 0),
                               source.height - height)
             let wanted = CGRect(x: originX, y: originY, width: width, height: height)
-            let padded = wanted.insetBy(dx: -detailMargin, dy: -detailMargin)
+            let longEdge = max(source.width, source.height)
+            let margin = detailMargin(for: grade.recipe, longEdge: longEdge)
+            let padded = wanted.insetBy(dx: -margin, dy: -margin)
                 .intersection(CGRect(origin: .zero, size: source))
 
             let cropped = try decoder.crop(frame.texture, to: padded)
             // Graded against the WHOLE frame's long edge, not the patch's, so
             // the noise reduction and sharpening in it are the ones the export
-            // will bake (see `GradeRenderer.encode`).
-            let reference = frame.reference(
-                longEdge: Double(max(source.width, source.height)))
+            // will bake (see `GradeRenderer.encode`) — and placed in the whole
+            // frame, so its vignette is the picture's.
+            var reference = frame.reference(longEdge: Double(longEdge))
+            reference.frameRect = CGRect(
+                x: -padded.minX, y: -padded.minY, width: source.width, height: source.height)
             let rendered = try withReusedRenderer(
                 width: cropped.width, height: cropped.height,
                 recipe: grade.recipe, reference: reference
             ) { renderer in
                 let output = try renderer.apply(to: cropped, ditherFor8Bit: true)
-                return try decoder.cgImage(from: output)
+                return try cgImage(
+                    from: output, recipe: grade.recipe, decoder: decoder,
+                    dehazeAirlight: airlight, dehazeLongEdge: Double(longEdge))
             }
             // Back to the region actually asked for — the margin was only ever
             // there to feed the blurs.
@@ -627,10 +663,68 @@ enum PhotoGrader {
         }
     }
 
-    /// Neighbours for the spatial passes, in source pixels. Comfortably past
-    /// the widest footprint any of them reaches at full resolution (the noise
-    /// bilateral's radius clamps at 6, sharpen's at 3).
-    private static let detailMargin: CGFloat = 24
+    /// Neighbours for the spatial passes, in source pixels: as far as the
+    /// widest pass this recipe runs reaches past a pixel, so every pixel the
+    /// patch keeps sees what it would see in the whole frame.
+    ///
+    /// The detail passes reach a few pixels (the noise bilateral's radius
+    /// clamps at 6, sharpen's at 3), the texture band 2.5 σ at σ = 0.2 % of
+    /// the long edge. The local-tone base behind Shadows, Highlights and
+    /// Clarity is a guided filter at quarter resolution whose blurs reach
+    /// 2.5 σ, σ = 2.5 % of the long edge — 6.25 % of it in full pixels,
+    /// capped where the kernel caps its radius (128 quarter pixels). Dehaze's
+    /// dark channel is a minimum over 1.5 % of the long edge. The fixed 24
+    /// px this used to be starved the base layer at a patch's edge.
+    static func detailMargin(for recipe: GradeRecipe, longEdge: CGFloat) -> CGFloat {
+        var margin: CGFloat = 24
+        if recipe.shadows != 0 || recipe.highlights != 0 || recipe.clarity != 0 {
+            margin = max(margin, min(longEdge * 0.0625, 512))
+        }
+        if abs(recipe.dehaze) > 1e-6 {
+            margin = max(margin, longEdge * CGFloat(Dehaze.patchFraction) + 8)
+        }
+        if recipe.texture != 0 {
+            margin = max(margin, longEdge * 0.005 + 4)
+        }
+        return margin.rounded(.up)
+    }
+
+    // MARK: - The whole frame's airlight
+    //
+    // Dehaze measures the haze's colour over the whole picture. The editor's
+    // preview renders the whole picture and keeps what it measured here, per
+    // frame and grade; a patch of that frame in that grade dehazes against
+    // it rather than against what its own window happens to hold.
+
+    private static let airlightLock = NSLock()
+    private static var keptAirlights: [String: Double] = [:]
+
+    /// Geometry left out: the preview is rendered uncropped, a patch is cut
+    /// from the unlevelled frame, and neither changes the haze.
+    private static func airlightKey(url: URL, grade: PhotoGrade) -> String {
+        "\(url.path)|\(grade.proxyToken)"
+    }
+
+    private static func keepAirlight(_ airlight: Double, as key: String) {
+        airlightLock.lock()
+        if keptAirlights.count > 64 { keptAirlights.removeAll(keepingCapacity: true) }
+        keptAirlights[key] = airlight
+        airlightLock.unlock()
+    }
+
+    private static func wholeFrameAirlight(url: URL, grade: PhotoGrade) -> Double? {
+        let key = airlightKey(url: url, grade: grade)
+        func kept() -> Double? {
+            airlightLock.lock()
+            defer { airlightLock.unlock() }
+            return keptAirlights[key]
+        }
+        if let airlight = kept() { return airlight }
+        // Not rendered whole in this grade since launch (or forgotten): the
+        // editor's own preview render, which keeps it.
+        _ = try? engineRenderFlat(url: url, grade: grade, maxDimension: AppModel.editorPreviewLongEdge)
+        return kept()
+    }
 
     /// Drops the held full-resolution frame. Called when the editor leaves
     /// pixel-peep mode or closes; harmless at any other time.
@@ -716,16 +810,13 @@ enum PhotoGrader {
         return frame
     }
 
-    /// The source's longest pixel edge, from metadata only — sizes the decode
-    /// scale without touching pixel data.
+    /// The long edge a reduced decode is scaled against. `StillPixelSize`,
+    /// not the file's header: on iOS a LetsLapse DNG's header describes its
+    /// 512-px preview, which made every preview of one — editor, hero, grid
+    /// tile — decode the raw at full size (#46, 2026-12-11).
     private static func sourceLongEdge(url: URL) -> Int {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
-            return 0
-        }
-        let width = (properties[kCGImagePropertyPixelWidth] as? Int) ?? 0
-        let height = (properties[kCGImagePropertyPixelHeight] as? Int) ?? 0
-        return max(width, height)
+        guard let size = StillPixelSize.of(url) else { return 0 }
+        return Int(max(size.width, size.height))
     }
 
     // MARK: - Manual adjustments

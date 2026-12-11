@@ -39,26 +39,12 @@ enum MediaGeometry {
         return QuarterTurns.size(size, turnedBy: turns)
     }
 
-    /// A still's oriented display size, from metadata alone — no pixel decode,
-    /// which matters because a DNG has no preview IFD and decoding one to learn
-    /// its shape would cost a full RAW pass.
+    /// A still's oriented display size — how many pixels the decoders hand
+    /// back, the project's quarter turns included — without a pixel decode.
+    /// The Kit's `StillPixelSize`: a raw file is measured by its converter,
+    /// never its header, which on iOS describes a LetsLapse DNG's 512-px
+    /// preview (#46 — the editor's 1:1 is measured against this).
     static func stillDisplaySize(url: URL) -> CGSize? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil)
-                as? [CFString: Any] else { return nil }
-        let width = (properties[kCGImagePropertyPixelWidth] as? Int) ?? 0
-        let height = (properties[kCGImagePropertyPixelHeight] as? Int) ?? 0
-        guard width > 0, height > 0 else { return nil }
-        // EXIF 5–8 are the quarter-turns: the stored pixels are laid out across
-        // the other axis from how the image reads. Swapping here keeps this in
-        // step with `OrientedDecode`, which bakes the same turn into every
-        // still the app decodes.
-        let orientation = (properties[kCGImagePropertyOrientation] as? Int) ?? 1
-        let quarterTurned = (5...8).contains(orientation)
-        let oriented = quarterTurned
-            ? CGSize(width: height, height: width)
-            : CGSize(width: width, height: height)
-        // …and a project file's quarter turns on top (2026-09-24).
-        return QuarterTurns.size(oriented, turnedBy: ProjectOrientation.shared.turns(for: url))
+        StillPixelSize.of(url)
     }
 }
