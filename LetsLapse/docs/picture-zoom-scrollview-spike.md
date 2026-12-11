@@ -1,7 +1,8 @@
 # #46 — the editor picture's zoom on UIScrollView (spike, 2026-12-11)
 
-Readia backlog #46 · branch `spike/46-uiscrollview-zoom` (spike `9ec3cb3`,
-then the device-feedback round below) · owner: `App/PictureZoomScroller.swift`,
+Readia backlog #46 · **adopted** — branch `spike/46-uiscrollview-zoom` (spike
+`9ec3cb3`, then the device-feedback round below), merged into `ios-app` on
+2026-12-11; what is left is in `docs/TODO.md` under "Editor zoom after #46" · owner: `App/PictureZoomScroller.swift`,
 `App/PhotoViewerView.swift`, `App/PhotoDetailZoom.swift`, and for the patch
 `App/PhotoPreset.swift` (`PhotoGrader.renderDetail`)
 
@@ -203,7 +204,7 @@ image's. That work is owed, and it is in `docs/TODO.md`.
   The matching native move there is `NSScrollView` magnification
   (`allowsMagnification`, `magnify(toFit:)`), which is a follow-up of its own.
 
-## If it is adopted
+## Adopted — what follows (tracked in `docs/TODO.md`)
 
 - Delete the iOS legacy path: `PicturePinchGesture`, the hand-built pan, the
   `PhotoZoom.pinch`/`panBase`/`panResumes` bookkeeping where only iOS used it,

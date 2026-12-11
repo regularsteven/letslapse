@@ -11,29 +11,26 @@ live inline.
 
 ## Open
 
-### Editor zoom on UIScrollView (#46) — spike passed on the phone; owed: device, iPad, Mac, then delete the hand-built path
+### Editor zoom after #46 — delete the iOS hand-built pinch, move the Mac to NSScrollView, check iPad
 
-**Raised:** 2026-12-11 (Readia backlog #46; spike on `spike/46-uiscrollview-zoom`)
-· **Size:** small–medium · owner: `App/PictureZoomScroller.swift`,
-`App/PhotoViewerView.swift`, `App/PhotoDetailZoom.swift` · detail:
-`docs/picture-zoom-scrollview-spike.md`
+**Raised:** 2026-12-11 (what #46 left when it shipped: the editor's zoom and pan
+on `UIScrollView`, merged into `ios-app` the same day) · **Size:** small–medium ·
+owner: `App/PictureZoomScroller.swift`, `App/PhotoViewerView.swift`,
+`App/PhotoDetailZoom.swift` · detail: `docs/picture-zoom-scrollview-spike.md`
 
-The editor's pinch and pan now run on UIKit's `UIScrollView` on iOS. It zooms an
-invisible stand-in and reports into `PhotoZoom`; the editor draws as before. The
-spike passed every phone-layout check in the Simulator (pinch anchor, pager,
-masks, text, Crop, double tap), and the device recording's pinned edges are gone.
-Owed before it ships:
+On iOS the editor's pinch and pan are UIKit's own now, and the phone passed on a
+device. Three things are left:
 
-- A real device, with fingers: feel, momentum, and a double tap by finger.
-- iPad, landscape, and the Duo's inner display.
-- The Mac's matching move: `NSScrollView` magnification in place of
-  `MagnifyGesture`.
-- Once signed off, delete the iOS hand-built path (`PicturePinchGesture`, the
-  hand-built pan, `LL_ZOOM_ENGINE`).
-- Device round 1 (2026-12-11) fixed the badge and the stale, flatter
-  rectangle. See the spike doc's "Device feedback". Re-check both on the
-  device: a LetsLapse DNG's ceiling should read about 160–250%, and a pinch
-  out from 140% should leave no rectangle.
+- **Delete the iOS hand-built path.** `PicturePinchGesture`, the hand-built pan,
+  the `PhotoZoom.pinch`/`panBase`/`panResumes` bookkeeping only iOS used, and
+  `LL_ZOOM_ENGINE`. It stayed in as the A/B while the spike was judged.
+- **The Mac's matching move.** `NSScrollView` magnification
+  (`allowsMagnification`, `magnify(toFit:)`) in place of `MagnifyGesture`. If it
+  lands, `PhotoZoom` shrinks to scale + pan.
+- **Check iPad, landscape and the Duo's inner display on a device.** Only the
+  phone's portrait layout was driven by finger. On the phone, also re-check
+  device round 1's two fixes: a LetsLapse DNG's ceiling should read about
+  160–250%, and a pinch out from 140% should leave no rectangle.
 
 ### The detail patch under masked grades and text (#46 follow-up)
 
