@@ -60,6 +60,10 @@ struct GalleryView: View {
     @State private var selection = GallerySelection()
     @State private var showSidebarSheet  = false  // iPhone/compact only
     @State private var showBatchSheet    = false  // iPhone/compact only
+    /// Clone and compress… over the selection — from the action bar or the
+    /// long-press menu (the grid used to own it; 2026-12-04).
+    @State private var batchClone: [AppModel.CaptureProject]?
+    @StateObject private var batchCloneJob = DNGArchiveJob()
     #if DEBUG
     @State private var itemHookConsumed = false
     #endif
@@ -174,6 +178,56 @@ struct GalleryView: View {
         #endif
     }
 
+    /// Where the Save to Photos banner sits: over the phone's action bar
+    /// while it shows, else clear of the floating tab bar (the Mac's tab
+    /// content already stops above its own).
+    private var photosBannerInset: CGFloat {
+        #if os(macOS)
+        return 12
+        #else
+        let bar = !isWide && selection.showsSelectionHeader && review == nil
+        return (bar ? GallerySelectionActions.barHeight : GallerySelectionActions.tabBarClearance) + 8
+        #endif
+    }
+
+    /// `LL_SAVE_PHOTOS=selection|latest|<uuid>[,<uuid>…][@<seconds>]` —
+    /// presses Save to Photos (2 s after the Gallery appears, or that many):
+    /// `selection` on what `LL_SELECT` selected, the action bar's press;
+    /// `latest` on the first tile; ids on those projects. The log's
+    /// `save-photos:` lines, and in DEBUG a `check —` line per asset read
+    /// back from Photos, say what happened.
+    private func consumeSavePhotosHook() {
+        #if DEBUG
+        guard let raw = ProcessInfo.processInfo.environment["LL_SAVE_PHOTOS"] else { return }
+        let parts = raw.split(separator: "@", maxSplits: 1).map(String.init)
+        let delay = parts.count > 1 ? (Double(parts[1]) ?? 2) : 2
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            let ids: [UUID]
+            switch parts[0] {
+            case "selection": ids = sortedIDs.filter { selection.ids.contains($0) }
+            case "latest": ids = Array(sortedIDs.prefix(1))
+            default: ids = parts[0].split(separator: ",").compactMap { UUID(uuidString: String($0)) }
+            }
+            LLog("save-photos: hook — \(ids.count) project(s)")
+            model.saveToPhotos(ids.compactMap { model.capture(id: $0) })
+        }
+        // `LL_SAVE_PHOTOS_ACT=cancel@<s>|retry@<s>[;…]` — the banner's
+        // Cancel and Retry, that many seconds after the Gallery appears.
+        for step in (ProcessInfo.processInfo.environment["LL_SAVE_PHOTOS_ACT"] ?? "").split(separator: ";") {
+            let bits = step.split(separator: "@", maxSplits: 1).map(String.init)
+            guard bits.count == 2, let at = Double(bits[1]) else { continue }
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) {
+                LLog("save-photos: hook — \(bits[0])")
+                switch bits[0] {
+                case "cancel": model.cancelPhotosSave()
+                case "retry": model.retryFailedPhotosSaves()
+                default: break
+                }
+            }
+        }
+        #endif
+    }
+
     // MARK: Body
 
     var body: some View {
@@ -182,6 +236,23 @@ struct GalleryView: View {
                 mainLayout
                     .background(LL.screenBackground)
             }
+            // Save to Photos (2026-12-04): the run's banner, the access and
+            // space questions, and out of select mode once all is saved.
+            .modifier(PhotosSaveHost(
+                run: model.photosSave,
+                bottomInset: photosBannerInset,
+                onCleanFinish: {
+                    if selection.showsSelectionHeader {
+                        withAnimation(.easeInOut(duration: 0.2)) { selection.clear() }
+                    }
+                }))
+            .sheet(isPresented: Binding(get: { batchClone != nil }, set: { if !$0 { batchClone = nil } })) {
+                if let batchClone {
+                    DNGArchiveSheet(captures: batchClone, job: batchCloneJob)
+                        .environmentObject(model)
+                }
+            }
+            .onAppear { consumeSavePhotosHook() }
             .alert("Couldn't delete",
                    isPresented: Binding(
                        get: { deleteFailure != nil },
@@ -372,8 +443,22 @@ struct GalleryView: View {
                         onEdit: gridEditHandler,
                         onDetails: { path.append($0) },
                         onRefresh: refreshAction,
-                        tapOpens: true
+                        tapOpens: true,
+                        onBatchClone: { batchClone = $0 },
+                        batchCloneRunning: batchCloneJob.isRunning
                     )
+                    // The selection's actions along the bottom (2026-12-04):
+                    // an inset, so the grid scrolls clear of them.
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if selection.showsSelectionHeader {
+                            GallerySelectionActions(
+                                run: model.photosSave,
+                                captures: batchCaptures,
+                                style: .bar,
+                                cloneRunning: batchCloneJob.isRunning,
+                                onClone: { batchClone = $0 })
+                        }
+                    }
                 }
             }
         }
@@ -512,7 +597,9 @@ struct GalleryView: View {
                     onOpen: { open($0) },
                     onEdit: gridEditHandler,
                     onDetails: detailsHandler,
-                    onRefresh: refreshAction
+                    onRefresh: refreshAction,
+                    onBatchClone: { batchClone = $0 },
+                    batchCloneRunning: batchCloneJob.isRunning
                 )
                 .transition(.opacity)
             }
@@ -760,6 +847,17 @@ struct GalleryView: View {
                 .lineLimit(1)
 
             Spacer(minLength: 0)
+
+            // The iPad and the Mac carry the selection's actions here; the
+            // phone has its bar under the grid (2026-12-04).
+            if isWide, review == nil {
+                GallerySelectionActions(
+                    run: model.photosSave,
+                    captures: batchCaptures,
+                    style: .header,
+                    cloneRunning: batchCloneJob.isRunning,
+                    onClone: { batchClone = $0 })
+            }
 
             Button(allSelected ? "Deselect All" : "Select All") {
                 if allSelected { selection.deselectAll() } else { selection.selectAll(all) }

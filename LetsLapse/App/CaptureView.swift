@@ -7752,6 +7752,10 @@ struct CameraPreview: NSViewRepresentable {
             layer as! AVCaptureVideoPreviewLayer
         }
 
+        /// The camera this layer watches, kept for `dismantleNSView` (which is
+        /// static) to hand the layer back to its session queue.
+        var camera: CameraController?
+
         override func layout() {
             super.layout()
             previewLayer.frame = bounds
@@ -7761,6 +7765,7 @@ struct CameraPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.wantsLayer = true
+        view.camera = camera
         view.previewLayer.session = session
         view.previewLayer.videoGravity = videoGravity
         if view.previewLayer.connection?.isVideoOrientationSupported == true {
@@ -7775,6 +7780,14 @@ struct CameraPreview: NSViewRepresentable {
         if nsView.previewLayer.connection?.isVideoOrientationSupported == true {
             nsView.previewLayer.connection?.videoOrientation = orientation
         }
+    }
+
+    /// The layer leaves the session on the camera's queue, never here: a
+    /// layer freed on the main thread while a `stopRunning()` is in flight
+    /// deadlocked the app (`CameraController.detachPreviewLayer`).
+    static func dismantleNSView(_ nsView: PreviewView, coordinator: ()) {
+        nsView.camera?.detachPreviewLayer(nsView.previewLayer)
+        nsView.camera = nil
     }
 }
 #endif
