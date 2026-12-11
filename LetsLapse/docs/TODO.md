@@ -11,6 +11,26 @@ live inline.
 
 ## Open
 
+### Editor zoom on UIScrollView (#46) — spike passed on the phone; owed: device, iPad, Mac, then delete the hand-built path
+
+**Raised:** 2026-12-11 (Readia backlog #46; spike on `spike/46-uiscrollview-zoom`,
+uncommitted) · **Size:** small–medium · owner: `App/PictureZoomScroller.swift`,
+`App/PhotoViewerView.swift`, `App/PhotoDetailZoom.swift` · detail:
+`docs/picture-zoom-scrollview-spike.md`
+
+The editor's pinch and pan now run on UIKit's `UIScrollView` on iOS. It zooms an
+invisible stand-in and reports into `PhotoZoom`; the editor draws as before. The
+spike passed every phone-layout check in the Simulator (pinch anchor, pager,
+masks, text, Crop, double tap), and the device recording's pinned edges are gone.
+Owed before it ships:
+
+- A real device, with fingers: feel, momentum, and a double tap by finger.
+- iPad, landscape, and the Duo's inner display.
+- The Mac's matching move: `NSScrollView` magnification in place of
+  `MagnifyGesture`.
+- Once signed off, delete the iOS hand-built path (`PicturePinchGesture`, the
+  hand-built pan, `LL_ZOOM_ENGINE`).
+
 ### Wide layout (#45) — owed after the field test: delete the floating editor, decide the Duo tab bar and the Gallery pinch
 
 **Raised:** 2026-12-10 (Readia backlog #45, iPhone Duo + iPad wide layout; shipped

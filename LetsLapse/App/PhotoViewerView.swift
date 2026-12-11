@@ -2098,6 +2098,21 @@ struct PhotoViewerView: View {
             let geometry = zoomGeometry(in: proxy.size)
             ZStack {
                 Color.black
+                #if os(iOS)
+                // The zoom and pan themselves (#46 spike): UIKit's scroll
+                // view under the picture, reporting into `zoom`.
+                if Self.usesScrollZoom {
+                    PictureZoomScroller(
+                        geometry: geometry,
+                        zoom: zoom,
+                        pinchEnabled: !(cropEditing || openGroup == .crop),
+                        panEnabled: !(zoom.isFitted || maskGestureActive
+                                      || maskGestureWantsDrag || cropEditing),
+                        onChange: { scale, offset, animation in
+                            scrollerMoved(scale: scale, offset: offset, animation: animation)
+                        })
+                }
+                #endif
                 // Laid out at the pane's size and drawn past it (#46). Left
                 // to its zoomed size, the picture grew the ZStack with it and
                 // the corner chrome below — the scale badge, the fit button,
@@ -2171,7 +2186,7 @@ struct PhotoViewerView: View {
             // pinch would otherwise reach both and the picture would leave
             // fit scale under the frame being scaled.
             .picturePinch(
-                enabled: !(cropEditing || openGroup == .crop),
+                enabled: !Self.usesScrollZoom && !(cropEditing || openGroup == .crop),
                 onChange: { magnification, centroid, touches in
                     pinchChanged(magnification: magnification, centroid: centroid,
                                  touches: touches, in: geometry)
@@ -2190,8 +2205,8 @@ struct PhotoViewerView: View {
             // handle owning the picture stands it down the same way a mask's
             // handle does.
             .gesture(panGesture(in: geometry),
-                     including: zoom.isFitted || maskGestureActive || maskGestureWantsDrag
-                         || cropEditing
+                     including: Self.usesScrollZoom || zoom.isFitted || maskGestureActive
+                         || maskGestureWantsDrag || cropEditing
                          ? .subviews : .all)
             // The corner chrome (the scale badge and the 1:1 button) sits
             // OVER the pane, after its gestures, not inside it. Inside the
@@ -2230,24 +2245,31 @@ struct PhotoViewerView: View {
         let drawn = geometry.drawnSize(scale: zoom.scale)
         let shift = geometry.anchorShift(scale: zoom.scale)
         ZStack(alignment: .topLeading) {
-            if let rendered {
-                Image(decorative: rendered, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: drawn.width, height: drawn.height)
-            } else {
-                ProjectPreviewImage(url: displayedURL, background: AnyShapeStyle(Color.black))
-                    .frame(width: drawn.width, height: drawn.height)
+            // The pixels themselves take no touch while the scroll view
+            // under them does the zooming (#46 spike): a pinch or a pan on
+            // the picture falls through to it. The handles drawn over the
+            // picture below still take their own.
+            Group {
+                if let rendered {
+                    Image(decorative: rendered, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: drawn.width, height: drawn.height)
+                } else {
+                    ProjectPreviewImage(url: displayedURL, background: AnyShapeStyle(Color.black))
+                        .frame(width: drawn.width, height: drawn.height)
+                }
+                if let patch = detailPatch, !zoom.isFitted {
+                    Image(decorative: patch.image, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: drawn.width * patch.region.width,
+                               height: drawn.height * patch.region.height)
+                        .offset(x: drawn.width * patch.region.minX,
+                                y: drawn.height * patch.region.minY)
+                }
             }
-            if let patch = detailPatch, !zoom.isFitted {
-                Image(decorative: patch.image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: drawn.width * patch.region.width,
-                           height: drawn.height * patch.region.height)
-                    .offset(x: drawn.width * patch.region.minX,
-                            y: drawn.height * patch.region.minY)
-            }
+            .allowsHitTesting(!Self.usesScrollZoom)
             // The overlays' drag surfaces, only while the Text tab is the
             // work: everywhere else the baked pixels are the overlay.
             // Reversed so the frontmost layer (row 1) takes the hit first,
@@ -3144,6 +3166,42 @@ struct PhotoViewerView: View {
     /// floating over.
     private func loupeSide(in container: CGSize) -> CGFloat {
         min(280, max(120, min(container.width, container.height) - 32))
+    }
+
+    /// #46 spike (2026-12-11): on iOS, UIKit's scroll view does the
+    /// picture's zoom and pan (`PictureZoomScroller`), and the hand-built
+    /// pinch and pan below stand down. `LL_ZOOM_ENGINE=legacy` (DEBUG) puts
+    /// them back for a side-by-side. The Mac keeps them for now.
+    static let usesScrollZoom: Bool = {
+        #if os(iOS)
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["LL_ZOOM_ENGINE"] != "legacy"
+        #else
+        return true
+        #endif
+        #else
+        return false
+        #endif
+    }()
+
+    /// The scroll view moved the picture: take its scale and pan as they
+    /// are, unanimated (the fingers are the animation), unless it moved
+    /// inside an animation of its own — a bounce back inside the limits.
+    private func scrollerMoved(scale: CGFloat, offset: CGSize, animation: Animation?) {
+        guard zoom.scale != scale || zoom.offset != offset else { return }
+        if let animation {
+            withAnimation(animation) {
+                zoom.scale = scale
+                zoom.offset = offset
+            }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                zoom.scale = scale
+                zoom.offset = offset
+            }
+        }
     }
 
     /// One step of a pinch (#46): the point that was under the fingers stays
