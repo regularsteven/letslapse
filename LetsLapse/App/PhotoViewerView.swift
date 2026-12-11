@@ -531,15 +531,10 @@ struct PhotoViewerView: View {
     /// component the video editor and the project hero lay out with.
     private var metrics: MediaPaneMetrics { MediaPaneMetrics(aspect: aspect) }
 
-    /// Side-rail width. Fixed on macOS — resizing the window grows the photo,
-    /// never the controls — at the redesign's 330 (board 3b). Capped-
-    /// proportional on iOS/iPadOS.
+    /// Side-rail width: `EditorRail`, the rule both editors and the preview
+    /// page share.
     private func railWidth(in totalWidth: CGFloat) -> CGFloat {
-        #if os(macOS)
-        return 330
-        #else
-        return min(340, totalWidth * 0.42)
-        #endif
+        EditorRail.width(in: totalWidth)
     }
 
     /// Which Editor-page layout a container gets. The Mac is always the rail.
@@ -2135,13 +2130,6 @@ struct PhotoViewerView: View {
                         .padding(.top, topInset)
                         .transition(.opacity)
                 }
-                // The foot inset lifts the corner chrome above whatever the
-                // floating layout stacks over the picture's foot. Clear
-                // preview draws none of it: the picture alone.
-                if !chromeless {
-                    zoomControls(in: geometry)
-                        .padding(.bottom, footInset)
-                }
                 if let maskHUD {
                     MaskHUDPill(text: maskHUD)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -2205,6 +2193,22 @@ struct PhotoViewerView: View {
                      including: zoom.isFitted || maskGestureActive || maskGestureWantsDrag
                          || cropEditing
                          ? .subviews : .all)
+            // The corner chrome (the scale badge and the 1:1 button) sits
+            // OVER the pane, after its gestures, not inside it. Inside the
+            // ZStack the picture's double tap, exclusive before its single
+            // tap, took the button's tap on iOS: a tap on 1:1 toggled clear
+            // preview instead. (On a narrow rail the rail's own content lay
+            // over the button too — `EditorRail` holds that floor.) Only the
+            // button itself is hit-tested here, so a tap anywhere else still
+            // reaches the picture. The foot inset lifts it above whatever the
+            // floating layout stacks over the picture's foot; clear preview
+            // draws none of it: the picture alone.
+            .overlay {
+                if !chromeless {
+                    zoomControls(in: geometry)
+                        .padding(.bottom, footInset)
+                }
+            }
             .onAppear { paneSize = proxy.size }
             .onChange(of: proxy.size) { _, size in
                 paneSize = size
@@ -3073,7 +3077,10 @@ struct PhotoViewerView: View {
     @ViewBuilder private func zoomControls(in geometry: PhotoZoomGeometry) -> some View {
         HStack(spacing: 8) {
             if !zoom.isFitted {
+                // A readout, not a control: a touch on it belongs to the
+                // picture underneath (a tap, the start of a pan or a pinch).
                 PixelScaleBadge(scale: zoom.scale, oneToOne: geometry.oneToOne)
+                    .allowsHitTesting(false)
             }
             // Nothing to jump to on a source the screen already shows whole —
             // a small JPEG on a 3× phone is past actual pixels at fit scale,

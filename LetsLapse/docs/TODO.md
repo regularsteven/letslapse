@@ -59,30 +59,6 @@ so a field test could still compare. Once Steven signs the change off:
   of two displays that is needs a device answer. Size from the view's geometry
   and the scene's screen instead.
 
-### The picture's 1:1 button takes no tap on iOS (found 2026-12-11, already on `origin/ios-app` b39ca72)
-
-**Raised:** 2026-12-11, while re-checking #46 on the iPhone Duo simulator · **Size:**
-small · owner: `App/PhotoViewerView.swift` (`imagePane`, `zoomControls`)
-
-On iOS the button beside the scale badge (`arrow.up.left.and.arrow.down.right`,
-*View actual pixels* / *Fit to screen*) does not zoom. On the phone layout a tap on
-it toggles clear preview, the picture's own single tap; on the rail layout (the
-Duo's outer display held sideways) it does nothing. The same simulated taps work on
-every other control of the page (the group tabs, the Crop chips, ✓), and the button
-fails the same way on `origin/ios-app` at b39ca72, before #44–#47 were merged, so
-none of those caused it. A pinch and a double tap still reach 1:1 and fit (#46).
-
-Likely cause, not proved: `zoomControls` sits inside the `ZStack` that carries the
-picture's gestures (the double tap exclusive before the single tap, the pinch, the
-pan, the mask gesture), so its tap competes with them. Candidate fix: draw the
-corner chrome in an `.overlay` applied after those gesture modifiers, so a tap on it
-never reaches them.
-
-**Check:** the Duo's outer display upright and sideways, the inner display, an iPad:
-the button at fit → 1:1 about the middle, again → fit; the badge and button stay in
-the pane's corner at high zoom (#46); the loupe and spinner keep their corner; the
-Mac's button still works.
-
 ### Burst stacking — engines built 2026-11-21, corrected 2026-11-24, in the app 2026-12-04 (code first), what is left
 
 **Detail and the corrections to the first report:**
@@ -2818,7 +2794,10 @@ that were not trivially safe to change, kept here rather than lost:
   or shorten the labels on the phone rail. While there: the rail measured
   315 pt with 288 pt of content against `railWidth(in:)`'s
   `min(340, 0.42 × width)` and 16 pt padding — a 2–3 pt gap; check which
-  safe width the function is handed.
+  safe width the function is handed. (Since 2026-12-11 the rule is
+  `EditorRail.width(in:)`, `min(340, max(308, 0.42 × width))`: the floor
+  stops a narrower landscape — the Duo folded and turned — spilling the
+  button row over the picture. The chips still truncate at 308.)
 - **Settings › Advanced › Layout vs board 6d.** The rows are separate
   `Form` sections with footers (the neighbouring rows' idiom, kept by the
   review's call) where 6d draws one grouped LAYOUT card with dividers on

@@ -182,11 +182,7 @@ private struct EditorPreviewPageContent: View {
     private static let touchChromeHeight: CGFloat = 60
 
     private func railWidth(in totalWidth: CGFloat) -> CGFloat {
-        #if os(macOS)
-        return 330
-        #else
-        return min(340, totalWidth * 0.42)
-        #endif
+        EditorRail.width(in: totalWidth)
     }
 
     private var accent: Color {
