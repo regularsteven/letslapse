@@ -651,6 +651,8 @@ enum GradeKernelSource {
     struct VignetteParams {
         float strength;   // signed: positive darkens, negative lightens
         float midpoint;   // 0…1, where the falloff starts; 0.5 = the historic 0.3
+        float2 frameOrigin; // the whole picture's rect in this texture's pixels:
+        float2 frameSize;   // (0, 0) and the texture's size unless it is a crop
     };
 
     // The falloff is a smoothstep over the distance from the centre as a
@@ -671,8 +673,12 @@ enum GradeKernelSource {
         if (gid.x >= destination.get_width() || gid.y >= destination.get_height()) {
             return;
         }
-        float2 size = float2(destination.get_width(), destination.get_height());
-        float2 offset = float2(gid) + 0.5 - size * 0.5;
+        // The picture's centre and half-diagonal, not the texture's: the
+        // same numbers for a whole frame, and the picture's own for a crop
+        // of one (the editor's detail patch) — so a piece shows the
+        // vignette the picture has, not one of its own.
+        float2 size = p.frameSize;
+        float2 offset = float2(gid) + 0.5 - (p.frameOrigin + size * 0.5);
         float distanceNorm = length(offset) / (0.5 * length(size));
         float start = 0.6 * p.midpoint;
         float s = smoothstep(start, 1.0, distanceNorm);

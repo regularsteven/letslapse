@@ -48,15 +48,26 @@ public enum Dehaze {
     ///
     /// `amount` is −1…1 — Lightroom's Dehaze ÷ 100. 0 returns the input
     /// untouched and costs nothing.
+    ///
+    /// `airlight` and `longEdge` are for a PIECE of a picture (the editor's
+    /// detail patch): the haze's colour is the whole picture's, measured
+    /// where it was rendered whole (`airlight(of:context:)`), and the dark
+    /// channel's patch is a fraction of the whole picture's long edge, in
+    /// the piece's pixels. Nil, every whole-frame caller, measures both on
+    /// `image`. A piece must be cut with a margin of at least
+    /// `patchFraction` × `longEdge`: the dark channel is a minimum over that
+    /// reach, and past the piece's edge it finds only the edge.
     public static func apply(
-        _ image: CIImage, amount: Double, context: CIContext? = nil
+        _ image: CIImage, amount: Double, context: CIContext? = nil,
+        airlight given: Double? = nil, longEdge: Double? = nil
     ) -> CIImage? {
         guard abs(amount) > 1e-6 else { return image }
         let extent = image.extent
         guard extent.width > 1, extent.height > 1 else { return image }
 
-        guard let dark = darkChannel(image, extent: extent) else { return nil }
-        let air = airlight(image, dark: dark, extent: extent, context: context)
+        let reach = longEdge ?? Double(max(extent.width, extent.height))
+        guard let dark = darkChannel(image, extent: extent, longEdge: reach) else { return nil }
+        let air = given ?? airlight(image, dark: dark, extent: extent, context: context)
         // A negative amount re-hazes, which is the same arithmetic with the
         // sign of ω flipped — the transmission goes above 1 and the recovery
         // pulls toward the airlight instead of away from it.
@@ -68,15 +79,26 @@ public enum Dehaze {
 
     // MARK: - The three stages
 
-    /// min over RGB, then a local minimum over the patch.
-    private static func darkChannel(_ image: CIImage, extent: CGRect) -> CIImage? {
+    /// The haze's colour as `apply` measures it over a whole picture — what
+    /// a caller grading a piece of that picture hands back in as `airlight`.
+    public static func airlight(of image: CIImage, context: CIContext? = nil) -> Double? {
+        let extent = image.extent
+        guard extent.width > 1, extent.height > 1,
+              let dark = darkChannel(image, extent: extent, longEdge: Double(max(extent.width, extent.height)))
+        else { return nil }
+        return airlight(image, dark: dark, extent: extent, context: context)
+    }
+
+    /// min over RGB, then a local minimum over the patch — `patchFraction`
+    /// of `longEdge`, the whole picture's.
+    private static func darkChannel(_ image: CIImage, extent: CGRect, longEdge: Double) -> CIImage? {
         guard let minRGB = CIColorKernel(source: """
             kernel vec4 darkMin(__sample s) {
                 float m = min(s.r, min(s.g, s.b));
                 return vec4(m, m, m, 1.0);
             }
             """)?.apply(extent: extent, arguments: [image]) else { return nil }
-        let radius = max(Double(max(extent.width, extent.height)) * patchFraction, 1)
+        let radius = max(longEdge * patchFraction, 1)
         guard let erode = CIFilter(name: "CIMorphologyMinimum") else { return minRGB }
         // Clamped: a minimum filter sampling transparent black past the edge
         // would find a false dark channel all round the border and dehaze the

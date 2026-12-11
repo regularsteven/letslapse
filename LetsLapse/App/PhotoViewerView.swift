@@ -1,5 +1,7 @@
 import LetsLapseKit
 import SwiftUI
+import ImageIO
+import UniformTypeIdentifiers
 
 #if os(macOS)
 /// Identifies one photo-editor window on the Mac: which capture, which file,
@@ -413,6 +415,11 @@ struct PhotoViewerView: View {
     /// actually drawn once the zoom asks for more detail than the preview
     /// render holds.
     @State private var detailPatch: PhotoGrader.DetailPatch?
+    /// The request `detailPatch` answered. A patch is drawn only while it
+    /// still describes the frame on screen in the grade on screen, and only
+    /// while the zoom still wants one (`shownDetailPatch`) — #46: one kept
+    /// after a pinch out sat over the picture as a hard-edged rectangle.
+    @State private var detailPatchRequest: DetailPatchRequest?
     /// Which Detail control is under the finger, and the patch the loupe is
     /// showing while it is.
     @State private var loupeField: PhotoAdjustmentField?
@@ -1209,6 +1216,18 @@ struct PhotoViewerView: View {
                 // The same probe answers "how many pixels are there", which is
                 // what 1:1 and every detail patch are measured against.
                 sourcePixels = size
+                #if DEBUG
+                if Self.logsPatchParity {
+                    // What the file's header claims beside what 1:1 is now
+                    // measured against — they part on a LetsLapse DNG on iOS,
+                    // whose header describes its preview (#46).
+                    let header = CGImageSourceCreateWithURL(viewedURL as CFURL, nil)
+                        .flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+                    let headerWidth = header?[kCGImagePropertyPixelWidth] as? Int ?? 0
+                    let headerHeight = header?[kCGImagePropertyPixelHeight] as? Int ?? 0
+                    LLog("zoom: source \(viewedURL.lastPathComponent) — measured \(Int(size.width))×\(Int(size.height)), header says \(headerWidth)×\(headerHeight)")
+                }
+                #endif
             }
             if !isWorkingCopy { await refreshAsShotAnchor(for: viewedURL) }
             #if DEBUG
@@ -1266,6 +1285,18 @@ struct PhotoViewerView: View {
             persistOverlays()
         }
         .task(id: patchRequest) { await renderPatch() }
+        .onChange(of: patchRequest == nil) { _, gone in
+            // Zoomed back to where the preview holds every pixel the screen
+            // can show: nothing left for a patch to add.
+            guard gone else { return }
+            #if DEBUG
+            if Self.logsPatchParity, detailPatch != nil {
+                LLog(String(format: "zoom: patch dropped at scale %.3f — the preview holds what the screen shows", zoom.scale))
+            }
+            #endif
+            detailPatch = nil
+            detailPatchRequest = nil
+        }
         .task(id: loupeRequest) { await renderLoupe() }
         .task(id: activeSkyMaskKey) { await maskFetchTask() }
         .onChange(of: railTab) { _, tab in
@@ -1340,6 +1371,7 @@ struct PhotoViewerView: View {
             // A scrub moved to a different still: what is on screen at full
             // resolution is now a patch of the wrong frame.
             detailPatch = nil
+            detailPatchRequest = nil
             loupePatch = nil
             refreshLightroomSidecar()
         }
@@ -1348,6 +1380,7 @@ struct PhotoViewerView: View {
             // Back to fit with no slider under a finger: the ~100 MB
             // full-resolution frame has nothing left to serve.
             detailPatch = nil
+            detailPatchRequest = nil
             loupePatch = nil
             PhotoGrader.releaseDetailFrame()
         }
@@ -2098,6 +2131,21 @@ struct PhotoViewerView: View {
             let geometry = zoomGeometry(in: proxy.size)
             ZStack {
                 Color.black
+                #if os(iOS)
+                // The zoom and pan themselves (#46 spike): UIKit's scroll
+                // view under the picture, reporting into `zoom`.
+                if Self.usesScrollZoom {
+                    PictureZoomScroller(
+                        geometry: geometry,
+                        zoom: zoom,
+                        pinchEnabled: !(cropEditing || openGroup == .crop),
+                        panEnabled: !(zoom.isFitted || maskGestureActive
+                                      || maskGestureWantsDrag || cropEditing),
+                        onChange: { scale, offset, animation in
+                            scrollerMoved(scale: scale, offset: offset, animation: animation)
+                        })
+                }
+                #endif
                 // Laid out at the pane's size and drawn past it (#46). Left
                 // to its zoomed size, the picture grew the ZStack with it and
                 // the corner chrome below — the scale badge, the fit button,
@@ -2171,7 +2219,7 @@ struct PhotoViewerView: View {
             // pinch would otherwise reach both and the picture would leave
             // fit scale under the frame being scaled.
             .picturePinch(
-                enabled: !(cropEditing || openGroup == .crop),
+                enabled: !Self.usesScrollZoom && !(cropEditing || openGroup == .crop),
                 onChange: { magnification, centroid, touches in
                     pinchChanged(magnification: magnification, centroid: centroid,
                                  touches: touches, in: geometry)
@@ -2190,8 +2238,8 @@ struct PhotoViewerView: View {
             // handle owning the picture stands it down the same way a mask's
             // handle does.
             .gesture(panGesture(in: geometry),
-                     including: zoom.isFitted || maskGestureActive || maskGestureWantsDrag
-                         || cropEditing
+                     including: Self.usesScrollZoom || zoom.isFitted || maskGestureActive
+                         || maskGestureWantsDrag || cropEditing
                          ? .subviews : .all)
             // The corner chrome (the scale badge and the 1:1 button) sits
             // OVER the pane, after its gestures, not inside it. Inside the
@@ -2230,24 +2278,31 @@ struct PhotoViewerView: View {
         let drawn = geometry.drawnSize(scale: zoom.scale)
         let shift = geometry.anchorShift(scale: zoom.scale)
         ZStack(alignment: .topLeading) {
-            if let rendered {
-                Image(decorative: rendered, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: drawn.width, height: drawn.height)
-            } else {
-                ProjectPreviewImage(url: displayedURL, background: AnyShapeStyle(Color.black))
-                    .frame(width: drawn.width, height: drawn.height)
+            // The pixels themselves take no touch while the scroll view
+            // under them does the zooming (#46 spike): a pinch or a pan on
+            // the picture falls through to it. The handles drawn over the
+            // picture below still take their own.
+            Group {
+                if let rendered {
+                    Image(decorative: rendered, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: drawn.width, height: drawn.height)
+                } else {
+                    ProjectPreviewImage(url: displayedURL, background: AnyShapeStyle(Color.black))
+                        .frame(width: drawn.width, height: drawn.height)
+                }
+                if let patch = shownDetailPatch {
+                    Image(decorative: patch.image, scale: 1)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: drawn.width * patch.region.width,
+                               height: drawn.height * patch.region.height)
+                        .offset(x: drawn.width * patch.region.minX,
+                                y: drawn.height * patch.region.minY)
+                }
             }
-            if let patch = detailPatch, !zoom.isFitted {
-                Image(decorative: patch.image, scale: 1)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: drawn.width * patch.region.width,
-                           height: drawn.height * patch.region.height)
-                    .offset(x: drawn.width * patch.region.minX,
-                            y: drawn.height * patch.region.minY)
-            }
+            .allowsHitTesting(!Self.usesScrollZoom)
             // The overlays' drag surfaces, only while the Text tab is the
             // work: everywhere else the baked pixels are the overlay.
             // Reversed so the frontmost layer (row 1) takes the hit first,
@@ -3144,6 +3199,42 @@ struct PhotoViewerView: View {
     /// floating over.
     private func loupeSide(in container: CGSize) -> CGFloat {
         min(280, max(120, min(container.width, container.height) - 32))
+    }
+
+    /// #46 spike (2026-12-11): on iOS, UIKit's scroll view does the
+    /// picture's zoom and pan (`PictureZoomScroller`), and the hand-built
+    /// pinch and pan below stand down. `LL_ZOOM_ENGINE=legacy` (DEBUG) puts
+    /// them back for a side-by-side. The Mac keeps them for now.
+    static let usesScrollZoom: Bool = {
+        #if os(iOS)
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["LL_ZOOM_ENGINE"] != "legacy"
+        #else
+        return true
+        #endif
+        #else
+        return false
+        #endif
+    }()
+
+    /// The scroll view moved the picture: take its scale and pan as they
+    /// are, unanimated (the fingers are the animation), unless it moved
+    /// inside an animation of its own — a bounce back inside the limits.
+    private func scrollerMoved(scale: CGFloat, offset: CGSize, animation: Animation?) {
+        guard zoom.scale != scale || zoom.offset != offset else { return }
+        if let animation {
+            withAnimation(animation) {
+                zoom.scale = scale
+                zoom.offset = offset
+            }
+        } else {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                zoom.scale = scale
+                zoom.offset = offset
+            }
+        }
     }
 
     /// One step of a pinch (#46): the point that was under the fingers stays
@@ -4898,9 +4989,22 @@ struct PhotoViewerView: View {
     /// True while anything on screen needs full-resolution pixels.
     private var isPeeping: Bool { !zoom.isFitted || loupeField != nil }
 
-    /// The grade being asked for, as one comparable string.
+    /// The grade being asked for, as one comparable string — the white the
+    /// preview is rendered at included, since a patch is rendered at it too.
     private var gradeToken: String {
-        PhotoGrade(preset: preset, adjustments: displayedAdjustments).cacheToken
+        PhotoGrade(preset: preset, adjustments: displayedAdjustments,
+                   whiteBalance: frozenWhiteBalance(at: position)).cacheToken
+    }
+
+    /// True while the preview draws anything over the graded picture: a
+    /// grade inside a mask, a text layer (or its onion skin), the region
+    /// tint. A patch is the graded picture alone, so it would cover those
+    /// with pixels that do not have them — until the patch is composited in
+    /// the whole frame's space too, the preview stands on its own then.
+    private var previewCompositesOverPicture: Bool {
+        overlayDocument.maskGrades.contains(where: \.isActive)
+            || overlayDocument.overlays.contains { $0.isVisible || $0.onionSkin }
+            || tintedRegion != nil
     }
 
     /// What the visible-region patch is keyed on. Nil whenever the preview
@@ -4909,7 +5013,8 @@ struct PhotoViewerView: View {
     private var patchRequest: DetailPatchRequest? {
         // A working copy's preview is its pixels at 2000 px; a patch would be
         // the copy graded a second time.
-        guard loaded, !isScrubbing, !isPlaying, !zoom.isFitted, !isWorkingCopy else { return nil }
+        guard loaded, !isScrubbing, !isPlaying, !zoom.isFitted, !isWorkingCopy,
+              !previewCompositesOverPicture else { return nil }
         let geometry = zoomGeometry(in: paneSize)
         guard geometry.container.width > 0, geometry.container.height > 0 else { return nil }
         let source = sourcePixelSize
@@ -4971,7 +5076,26 @@ struct PhotoViewerView: View {
         // letting go of the picture snaps it sharp.
         try? await Task.sleep(for: .milliseconds(140))
         guard !Task.isCancelled else { return }
-        if let patch = await renderedPatch(for: request) { detailPatch = patch }
+        if let patch = await renderedPatch(for: request) {
+            detailPatch = patch
+            detailPatchRequest = request
+            #if DEBUG
+            Self.logPatchParity(patch, against: rendered)
+            #endif
+        }
+    }
+
+    /// The detail patch, when it may be drawn: the frame and the grade it was
+    /// rendered for are the ones on screen, and the zoom still asks for more
+    /// pixels than the preview holds. A slider moving while zoomed in drops
+    /// it at once — the preview under it is the new grade a beat sooner than
+    /// a patch can be — rather than leave a rectangle of the old grade over
+    /// the new one.
+    private var shownDetailPatch: PhotoGrader.DetailPatch? {
+        guard let detailPatch, let request = detailPatchRequest, !zoom.isFitted,
+              request.url == displayedURL, request.grade == gradeToken,
+              patchRequest != nil else { return nil }
+        return detailPatch
     }
 
     private func renderLoupe() async {
@@ -4986,15 +5110,100 @@ struct PhotoViewerView: View {
     private func renderedPatch(for request: DetailPatchRequest) async -> PhotoGrader.DetailPatch? {
         let preset = preset
         let adjustments = displayedAdjustments
+        let whiteBalance = frozenWhiteBalance(at: position)
         let result = await MediaWorkQueue.grading.run {
             PhotoGrader.renderDetail(
                 url: request.url, preset: preset, adjustments: adjustments,
+                whiteBalance: whiteBalance,
                 center: request.centre, pixelSize: request.pixels)
         }
         // The work queue's own "didn't run" wrapped around the grader's
         // "couldn't" — either way, leave what is on screen alone.
         return result ?? nil
     }
+
+    #if DEBUG
+    /// `LL_ZOOMLOG=1` (DEBUG, #46): how far a patch that just landed is from
+    /// the preview under it, both brought down to the same 48×48 grid in
+    /// Display P3 — the patch's whole point is detail, so at that size the
+    /// two must be the same picture. Logs the mean signed difference per
+    /// channel (patch − preview, 0…255), the mean absolute one, the patch's
+    /// contrast as a share of the preview's (a flatter patch reads under
+    /// 100%), and the luma difference over a 3×3 grid and along the top and
+    /// bottom rows — where a vignette measured from the wrong centre, or a
+    /// local-tone pass starved at the patch's edge, shows first.
+    private static let logsPatchParity = ProcessInfo.processInfo.environment["LL_ZOOMLOG"] != nil
+
+    private static func logPatchParity(_ patch: PhotoGrader.DetailPatch, against preview: CGImage?) {
+        guard logsPatchParity, let preview else { return }
+        let crop = CGRect(
+            x: patch.region.minX * CGFloat(preview.width), y: patch.region.minY * CGFloat(preview.height),
+            width: patch.region.width * CGFloat(preview.width), height: patch.region.height * CGFloat(preview.height)
+        ).integral
+        let side = 48
+        func sample(_ image: CGImage) -> [Float]? {
+            guard let space = CGColorSpace(name: CGColorSpace.displayP3),
+                  let context = CGContext(
+                    data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            context.interpolationQuality = .high
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            guard let data = context.data else { return nil }
+            let bytes = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
+            return (0..<(side * side * 4)).map { Float(bytes[$0]) }
+        }
+        guard let under = preview.cropping(to: crop), let a = sample(patch.image), let b = sample(under)
+        else { return }
+        // Both pictures beside the numbers, for a look: Logs/zoom-patch.png
+        // and Logs/zoom-under.png, the last patch and the preview under it.
+        let logs = URL.applicationSupportDirectory.appending(path: "LetsLapse/Logs", directoryHint: .isDirectory)
+        for (image, name) in [(patch.image, "zoom-patch.png"), (under, "zoom-under.png")] {
+            if let destination = CGImageDestinationCreateWithURL(
+                logs.appending(path: name) as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                CGImageDestinationAddImage(destination, image, nil)
+                CGImageDestinationFinalize(destination)
+            }
+        }
+        var signed = [Float](repeating: 0, count: 3)
+        var absolute: Float = 0
+        var lumaA = [Float](), lumaB = [Float]()
+        var grid = [Float](repeating: 0, count: 9), gridCount = [Float](repeating: 0, count: 9)
+        var top: Float = 0, bottom: Float = 0
+        for y in 0..<side {
+            for x in 0..<side {
+                let i = (y * side + x) * 4
+                for c in 0..<3 {
+                    signed[c] += a[i + c] - b[i + c]
+                    absolute += abs(a[i + c] - b[i + c])
+                }
+                let la = 0.2126 * a[i] + 0.7152 * a[i + 1] + 0.0722 * a[i + 2]
+                let lb = 0.2126 * b[i] + 0.7152 * b[i + 1] + 0.0722 * b[i + 2]
+                lumaA.append(la)
+                lumaB.append(lb)
+                // A bitmap context's first row in memory is the image's top.
+                let cell = (y * 3 / side) * 3 + x * 3 / side
+                grid[cell] += la - lb
+                gridCount[cell] += 1
+                if y < 2 { top += (la - lb) / Float(2 * side) }
+                if y >= side - 2 { bottom += (la - lb) / Float(2 * side) }
+            }
+        }
+        let n = Float(side * side)
+        func deviation(_ values: [Float]) -> Float {
+            let mean = values.reduce(0, +) / Float(values.count)
+            return (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(values.count)).squareRoot()
+        }
+        let cells = zip(grid, gridCount).map { String(format: "%+.1f", $0 / max($1, 1)) }
+        LLog(String(format: "zoom: patch parity — region (%.3f, %.3f, %.3f×%.3f), %d×%d px; Δ r %+.1f g %+.1f b %+.1f; |Δ| %.1f; contrast %.0f%%; luma Δ grid [%@ | %@ | %@]; top rows %+.1f, bottom rows %+.1f",
+                    patch.region.minX, patch.region.minY, patch.region.width, patch.region.height,
+                    patch.image.width, patch.image.height,
+                    signed[0] / n, signed[1] / n, signed[2] / n, absolute / (3 * n),
+                    100 * deviation(lumaA) / max(deviation(lumaB), 0.001),
+                    cells[0..<3].joined(separator: " "), cells[3..<6].joined(separator: " "),
+                    cells[6..<9].joined(separator: " "), top, bottom))
+    }
+    #endif
 
     /// One request for a piece of the frame at source resolution.
     private struct DetailPatchRequest: Equatable {

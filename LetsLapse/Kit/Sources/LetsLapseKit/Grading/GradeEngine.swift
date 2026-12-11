@@ -144,10 +144,13 @@ public final class GradeRenderer {
     }
 
     /// Mirror of the Metal `VignetteParams` struct — layouts must match: two
-    /// floats, 8 bytes, 4-aligned on both sides.
+    /// floats then two float2s, 24 bytes, the float2s 8-aligned on both
+    /// sides.
     private struct GPUVignetteParams {
         var strength: Float
         var midpoint: Float
+        var frameOrigin: SIMD2<Float>
+        var frameSize: SIMD2<Float>
     }
 
     private let core: GradeCore
@@ -539,9 +542,15 @@ public final class GradeRenderer {
             // Signed: the kernel darkens for a positive strength and lightens
             // for a negative one. The 0.85 keeps full travel short of a
             // black (or white) corner.
+            // Measured over the whole picture — this texture, unless the
+            // caller says it is a piece of one (`GradeReference.frameRect`).
+            let frame = reference.frameRect
+                ?? CGRect(x: 0, y: 0, width: source.width, height: source.height)
             var vignetteParams = GPUVignetteParams(
                 strength: Float(recipe.vignette) * 0.85,
-                midpoint: min(max(recipe.vignetteMidpoint, 0), 1))
+                midpoint: min(max(recipe.vignetteMidpoint, 0), 1),
+                frameOrigin: SIMD2(Float(frame.minX), Float(frame.minY)),
+                frameSize: SIMD2(Float(frame.width), Float(frame.height)))
             guard let encoder = commandBuffer.makeComputeCommandEncoder() else {
                 throw LapseError.gpuSetupFailed("could not encode the vignette pass")
             }
