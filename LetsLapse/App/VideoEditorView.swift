@@ -208,15 +208,10 @@ struct VideoEditorView: View {
         #endif
     }
 
-    /// Side-rail width. Fixed on macOS — resizing the window grows the movie,
-    /// never the controls — at the redesign's 330 (board 3b). Capped-
-    /// proportional on iOS/iPadOS.
+    /// Side-rail width: `EditorRail`, the rule both editors and the preview
+    /// page share.
     private func railWidth(in totalWidth: CGFloat) -> CGFloat {
-        #if os(macOS)
-        return 330
-        #else
-        return min(340, totalWidth * 0.42)
-        #endif
+        EditorRail.width(in: totalWidth)
     }
 
     /// Which Editor-page layout a container gets — the photo editor's rule,

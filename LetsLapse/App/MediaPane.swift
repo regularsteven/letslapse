@@ -65,6 +65,31 @@ struct MediaPaneMetrics: Equatable {
     }
 }
 
+/// The side rail's width beside the media pane: the photo editor's, the video
+/// editor's and the preview page's (which has to land exactly where the editor
+/// it stands in for will). One rule, for the reason `MediaPaneMetrics` is one.
+enum EditorRail {
+    /// Fixed on macOS — resizing the window grows the media, never the
+    /// controls — at the redesign's 330 (board 3b). Capped-proportional on
+    /// iOS/iPadOS, never under `minimumTouchWidth`.
+    static func width(in totalWidth: CGFloat) -> CGFloat {
+        #if os(macOS)
+        return 330
+        #else
+        return min(340, max(minimumTouchWidth, totalWidth * 0.42))
+        #endif
+    }
+
+    /// The touch rail's floor: the width the landscape iPhone board is drawn
+    /// at (`project-photo.viewer.landscape.svg`, 308 pt). The rail's widest
+    /// row, six 46 pt group buttons in a card padded 6 (288 pt), has to fit
+    /// inside the rail; on a narrower one it spilled over the media. The Duo
+    /// folded and turned (a ~600 pt window, 0.42 of it ~250 pt) put the tab
+    /// pill and the cards ~18 pt over the pane and the rail's padding further
+    /// still, over the picture's 1:1 button: its trailing half took no tap.
+    static let minimumTouchWidth: CGFloat = 308
+}
+
 /// The grabber under a media pane: drag up to trade picture for the controls or
 /// the list below it, double-tap to put it back.
 ///
