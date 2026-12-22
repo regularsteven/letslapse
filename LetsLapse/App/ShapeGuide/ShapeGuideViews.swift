@@ -627,6 +627,15 @@ struct ShapeGuideReadout: View {
         var line = "Waypoint \(next + 1) in \(position.framesToNext) frame\(position.framesToNext == 1 ? "" : "s")"
         if let route = session.route, route.leg == position.leg {
             line += String(format: " · ≈ %.0f m", route.distanceToNext)
+            // Rough, and said only when it is clear: the ground covered
+            // against the frames taken. Ahead means the steps are too long
+            // for the frames this leg was given. A fix too loose to place is
+            // never reported at all (`routeProgress` declines it).
+            let legFrames = Double(position.framesToNext) / max(1 - position.fraction, 0.05)
+            let ahead = route.expectedFrame - Double(session.frames)
+            if abs(ahead) > max(3, legFrames * 0.25) {
+                line += ahead > 0 ? " · ahead of the plan" : " · behind the plan"
+            }
         }
         return line
     }

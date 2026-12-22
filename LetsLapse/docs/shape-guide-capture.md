@@ -149,7 +149,7 @@ one switch.
 | Level | Flags a frame beyond 2°; never holds one back. | "Pacing and horizon level are guides, not mandates." |
 | Location denied or geotag off | The mode works, **plans included**, without positions; only the distance to the next waypoint is missing. | *(proposed)* asked for the no-plan case at least. A plan is placed by frames, not by GPS. |
 | Plan's default length | 12 frames a leg, then shared by size change; the sheet has the total and a stepper per leg. | *(proposed)* even growth per frame. |
-| GPS during the shoot | "≈ 40 m" to the next waypoint, when the fix is good enough. Nothing is placed by it. | The brief: GPS error can exceed a step. |
+| GPS during the shoot | "≈ 40 m" to the next waypoint, and "ahead of / behind the plan" when the ground covered and the frames taken disagree by more than a quarter of the leg — only when the fix is good enough to place. Nothing is placed by it. | The brief: rough route guidance and expected scale; GPS error can exceed a step. |
 | Remote | The Watch and the Mac remote do not offer Shape. | Its guide is set by touching the subject on the phone. |
 | macOS | Not offered. | No tracker tap, no compass, and the shoot is a walk. |
 
