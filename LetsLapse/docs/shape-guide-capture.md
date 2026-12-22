@@ -141,7 +141,9 @@ one switch.
 | EVERY and BLEND under Shape | Neither is drawn. | The spacing is the person's pace; a stack shot from a hand between two steps would average a walk. |
 | Exposure, white balance, focus | Left as the person has them — not locked. | A walk towards a landmark changes all three. An exposure lock set by hand still holds. |
 | Lens | The combined camera's lens switching is locked for the run, and `selectStop` refuses. | *(proposed)* — a lens hand-over reframes the shot. |
+| Frame size | The lens's 12 MP size (the largest at or under 13 MP), at balanced processing — not the format sheet's choice, and not Scanner's whole-sensor size. | A 48 MP still takes a second or more to land, and the shutter has to keep a countdown hundreds of times over. **The format sheet's size is not honoured yet**, as it is not for Scanner. RAW or processed does follow the format dial. |
 | Drawn shapes | Follow what is inside them by default; a chip makes one **Outline only**. | Outline only is the "matching shapes across a set" use: each new subject is framed into the shape by eye, nothing is tracked, nothing about framing is flagged. |
+| Size, with no plan | **Size held** by default; a chip in the guide state makes it **Size free**. | Held is an orbit, or matching shapes. Free is an approach without a plan: the subject is meant to grow, so only its place is compared and flagged, and the target is drawn at the subject's own size. A plan always holds size — its growing target is what paces the approach. |
 | Ghost of the last frame | On by default, a chip turns it off. | *(proposed)* |
 | Current against target, green when aligned | Built. | *(proposed)* |
 | Level | Flags a frame beyond 2°; never holds one back. | "Pacing and horizon level are guides, not mandates." |

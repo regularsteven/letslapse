@@ -92,7 +92,7 @@ struct ShapeGuideOverlay: View {
     @ViewBuilder
     private var markers: some View {
         let aligned = session.isAligned
-        if let target = session.target {
+        if let target = session.drawnTarget {
             let frame = rect(target.rect)
             // The target: a dashed outline in the guide's own shape.
             GuideOutline(kind: target.kind)
@@ -187,7 +187,15 @@ struct ShapeGuideOverlay: View {
 
     private var statusLine: (text: String, tint: Color)? {
         if !session.trackerAttached { return ("Tracking isn't available right now", LL.levelOff) }
-        if session.trackingLost { return ("Lost the subject — tap it again", LL.levelFar) }
+        // While a shape is being drawn or moved, the next drag re-follows by
+        // itself; the tool's own instruction is the useful line.
+        let redrawing = session.isSettingGuide && session.followsDrawnOutline
+        if session.trackingLost, !redrawing {
+            return (session.followsDrawnOutline
+                        ? "Lost it — frame it in the shape, then tap"
+                        : "Lost the subject — tap it again",
+                    LL.levelFar)
+        }
         if let notice = session.notice { return (notice, .white) }
         if session.isSettingGuide {
             if session.activePlan != nil { return ("Tap your subject", .white) }
@@ -200,7 +208,9 @@ struct ShapeGuideOverlay: View {
                 return (session.guide == nil ? "Drag to draw a circle" : "Drag to move · pinch to size", .white)
             }
         }
-        if session.phase != .idle, session.needsSubject { return ("Tap your subject", LL.amber) }
+        if session.phase != .idle, session.needsSubject {
+            return (session.followsDrawnOutline ? "Frame it in the shape, then tap" : "Tap your subject", LL.amber)
+        }
         return nil
     }
 
@@ -291,21 +301,31 @@ struct ShapeGuideOverlay: View {
                     toolChip(.ellipse, "Circle", "circle")
                 }
             }
-            HStack(spacing: 8) {
-                if !session.isPlanning, session.activePlan == nil, session.tool != .subject {
-                    chip(session.followsDrawnShape ? "Follows it" : "Outline only",
-                         symbol: session.followsDrawnShape ? "scope" : "square.dashed",
-                         isOn: session.followsDrawnShape) {
-                        session.followsDrawnShape.toggle()
-                        session.followDrawnShape()
+            // The walk has its own rows (`planningBar`); this one is the
+            // guide's options and the way out of the guide state.
+            if !session.isPlanning {
+                HStack(spacing: 8) {
+                    if session.activePlan == nil, session.tool != .subject {
+                        chip(session.followsDrawnShape ? "Follows it" : "Outline only",
+                             symbol: session.followsDrawnShape ? "scope" : "square.dashed",
+                             isOn: session.followsDrawnShape) {
+                            session.followsDrawnShape.toggle()
+                            session.followDrawnShape()
+                        }
+                        .accessibilityHint("Whether the shape follows what is inside it")
                     }
-                    .accessibilityHint("Whether the shape follows what is inside it")
-                }
-                if session.guide != nil, session.activePlan == nil {
-                    chip("Clear", symbol: "xmark", isOn: false) { session.clearGuide() }
-                }
-                Spacer(minLength: 0)
-                if !session.isPlanning {
+                    if session.activePlan == nil, session.follows {
+                        chip(session.holdsSize ? "Size held" : "Size free",
+                             symbol: session.holdsSize ? "lock" : "arrow.up.left.and.arrow.down.right",
+                             isOn: session.holdsSize) {
+                            session.holdsSize.toggle()
+                        }
+                        .accessibilityHint("Free lets the subject grow as you approach; only its place is held")
+                    }
+                    if session.guide != nil, session.activePlan == nil {
+                        iconChip("xmark", label: "Clear the guide") { session.clearGuide() }
+                    }
+                    Spacer(minLength: 0)
                     Button {
                         session.finishSettingGuide()
                     } label: {
@@ -325,6 +345,9 @@ struct ShapeGuideOverlay: View {
         .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
+    /// The walk's own bar. Three short rows rather than one long one: it
+    /// shares a phone's width with the picture, and "Add waypoint" has to be
+    /// the easiest thing on it to hit while standing on a promenade.
     private var planningBar: some View {
         let count = session.draft?.waypoints.count ?? 0
         return VStack(spacing: 8) {
@@ -332,32 +355,27 @@ struct ShapeGuideOverlay: View {
                 toolChip(.subject, "Subject", "person.and.background.dotted")
                 toolChip(.rectangle, "Rectangle", "rectangle")
                 toolChip(.ellipse, "Circle", "circle")
-                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
                 Text(count == 1 ? "1 waypoint" : "\(count) waypoints")
                     .font(.system(size: 12, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.7))
-            }
-            HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 if session.tracked != nil, session.guide != nil {
                     chip("Match subject", symbol: "scope", isOn: false) { session.matchSubject() }
                         .accessibilityHint("Puts the guide where the subject is now")
                 }
+                if session.guide != nil {
+                    iconChip("xmark", label: "Clear the guide") { session.clearGuide() }
+                }
                 if count > 0 {
-                    chip("Undo", symbol: "arrow.uturn.backward", isOn: false) { session.removeLastWaypoint() }
+                    iconChip("arrow.uturn.backward", label: "Remove the last waypoint") {
+                        session.removeLastWaypoint()
+                    }
                 }
-                Spacer(minLength: 0)
-                Button {
-                    session.addWaypoint()
-                } label: {
-                    Label("Add waypoint", systemImage: "mappin.and.ellipse")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(LL.amber, in: Capsule())
-                }
-                .buttonStyle(.plain)
+            }
+            HStack(spacing: 8) {
                 Button {
                     onFinishPlan()
                 } label: {
@@ -370,6 +388,18 @@ struct ShapeGuideOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(count >= 2 ? "Finish the plan" : "Cancel the plan")
+                Spacer(minLength: 0)
+                Button {
+                    session.addWaypoint()
+                } label: {
+                    Label("Add waypoint", systemImage: "mappin.and.ellipse")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(LL.amber, in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -384,10 +414,24 @@ struct ShapeGuideOverlay: View {
         }
     }
 
+    /// A chip that is only its glyph, for the actions a word would not fit.
+    private func iconChip(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white.opacity(0.75))
+                .frame(width: 30, height: 28)
+                .background(Capsule().fill(Color.guideChrome))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
     private func chip(_ label: String, symbol: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(label, systemImage: symbol)
                 .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
                 .foregroundStyle(isOn ? LL.amber : .white.opacity(0.75))
                 .padding(.horizontal, 9)
                 .padding(.vertical, 6)
@@ -443,23 +487,24 @@ struct ShapeGuideArmedRow: View {
     var body: some View {
         HStack(spacing: 8) {
             DialCaption(text: "GUIDE")
+            // Words, not glyphs, like PAPER's chips: the row shares a 393 pt
+            // line with its caption, and three labelled glyphs do not fit it.
             HStack(spacing: 6) {
                 if let plan = session.activePlan {
-                    chip("\(plan.name) · \(plan.totalFrames)", symbol: "point.topleft.down.to.point.bottomright.curvepath",
-                         isOn: true, action: onPlan)
+                    chip("\(plan.name) · \(plan.totalFrames)", isOn: true, action: onPlan)
+                        .frame(maxWidth: 150)
                         .accessibilityLabel("Plan: \(plan.name), \(plan.totalFrames) frames")
-                    chip(session.needsSubject ? "Tap subject" : "Subject set",
-                         symbol: session.needsSubject ? "hand.tap" : "checkmark",
-                         isOn: !session.needsSubject) { session.beginSettingGuide() }
+                    chip(session.needsSubject ? "Tap subject" : "Subject set", isOn: !session.needsSubject) {
+                        session.beginSettingGuide()
+                    }
                 } else {
-                    chip(session.guide == nil ? "Set guide" : "Guide set",
-                         symbol: session.guide == nil ? "viewfinder" : "checkmark",
-                         isOn: session.guide != nil) { session.beginSettingGuide() }
-                        .accessibilityHint("Pick your subject or draw a shape")
-                    chip("Plan a shoot", symbol: "point.topleft.down.to.point.bottomright.curvepath",
-                         isOn: false, action: onPlan)
+                    chip(session.guide == nil ? "Set guide" : "Guide set", isOn: session.guide != nil) {
+                        session.beginSettingGuide()
+                    }
+                    .accessibilityHint("Pick your subject or draw a shape")
+                    chip("Plan a shoot", isOn: false, action: onPlan)
                 }
-                chip("Ghost", symbol: "square.on.square.dashed", isOn: session.showsGhost) {
+                chip("Ghost", isOn: session.showsGhost) {
                     session.showsGhost.toggle()
                 }
                 .accessibilityLabel("Ghost the last frame")
@@ -468,9 +513,9 @@ struct ShapeGuideArmedRow: View {
         }
     }
 
-    private func chip(_ label: String, symbol: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+    private func chip(_ label: String, isOn: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(label, systemImage: symbol)
+            Text(label)
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
                 .foregroundStyle(isOn ? LL.amber : .white.opacity(0.6))
@@ -531,7 +576,9 @@ struct ShapeGuideReadout: View {
 
     private var stateText: String {
         if session.phase == .paused { return "Paused" }
-        if session.trackingLost || session.needsSubject { return "Tap your subject" }
+        if session.trackingLost || session.needsSubject {
+            return session.followsDrawnOutline ? "Frame it, then tap" : "Tap your subject"
+        }
         switch session.countdown {
         case .settingPace(let shot, let total, let hold)?:
             return hold > 0 ? "Hold… \(shot) of \(total)" : "Setting your pace · \(shot) of \(total)"

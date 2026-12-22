@@ -186,14 +186,19 @@ public struct ShapeGuideAlignment: Equatable, Sendable {
     /// How far apart the two centres are, as a fraction of the frame.
     public var positionError: Double { (offsetX * offsetX + offsetY * offsetY).squareRoot() }
 
-    public init(measured: ShapeGuide, target: ShapeGuide, tolerance: ShapeGuideTolerance = .standard) {
+    /// `comparesSize` false holds the subject to its **place** only: the
+    /// size is still measured and recorded, but it is never out of tolerance.
+    /// That is an approach shot without a plan — the subject is meant to grow,
+    /// frame after frame, and only its drift across the picture is the fault.
+    public init(measured: ShapeGuide, target: ShapeGuide, tolerance: ShapeGuideTolerance = .standard,
+                comparesSize: Bool = true) {
         offsetX = measured.centerX - target.centerX
         offsetY = measured.centerY - target.centerY
         let targetExtent = target.extent
         sizeRatio = targetExtent > 0 ? measured.extent / targetExtent : 1
         let distance = (offsetX * offsetX + offsetY * offsetY).squareRoot()
         positionAligned = distance <= tolerance.position
-        sizeAligned = sizeRatio > 0 && abs(log(sizeRatio)) <= log(1 + tolerance.size)
+        sizeAligned = !comparesSize || (sizeRatio > 0 && abs(log(sizeRatio)) <= log(1 + tolerance.size))
     }
 
     /// The corrections that would close the gap, biggest first. Empty when

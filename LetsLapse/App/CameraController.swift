@@ -9499,7 +9499,12 @@ final class CameraController: NSObject, ObservableObject {
         // ceiling to `.quality`; the clamp keeps the ask legal even if a later
         // reconfiguration lowers it.
         if scannerRawPixelFormat == nil {
-            settings.photoQualityPrioritization = allowedQualityPrioritization(.quality)
+            // A guided frame (#131) asks for balance instead: its shutter has
+            // to land on a countdown the person is stepping to, hundreds of
+            // times in a row, and the slowest processing is the latest shutter
+            // and the warmest phone.
+            settings.photoQualityPrioritization = allowedQualityPrioritization(
+                guideRunActive ? .balanced : .quality)
         }
         scannerPoseIndexByRequest[settings.uniqueID] = scannerPoseIndex
         // The geometry this pose is being shot on, frozen when the pose opened.
@@ -9852,6 +9857,10 @@ final class CameraController: NSObject, ObservableObject {
     // locked) — the subject's size on screen is the run's measure of distance,
     // and a zoom change or a lens hand-over mid-shoot would break it.
 
+    /// The most pixels a guided frame is asked for: a little over the 4032 ×
+    /// 3024 every recent lens offers, so that size is the one chosen.
+    private static let guideFramePixelCeiling = 13_000_000
+
     /// What the guide knew at the moment a frame was asked for. `frame` and
     /// `captureTime` are filled in when the frame lands.
     struct GuideFrame {
@@ -9914,8 +9923,21 @@ final class CameraController: NSObject, ObservableObject {
                 LLog("guide: no Bayer RAW under the photo configuration — capturing processed stills")
             }
             self.publishFormat()
-            if let dimensions = self.videoDevice?.activeFormat.supportedMaxPhotoDimensions.last {
-                self.photoOutput.maxPhotoDimensions = dimensions
+            // The lens's twelve-megapixel size, not its largest. Scanner takes
+            // the whole sensor because a page is read at 100 %; a walk is a
+            // few hundred frames on a countdown, and on a 48 MP sensor each of
+            // those would take a second or more to land, heat the phone and
+            // weigh four times as much — for a clip that plays at 4K.
+            if let sizes = self.videoDevice?.activeFormat.supportedMaxPhotoDimensions, !sizes.isEmpty {
+                let pixels = { (size: CMVideoDimensions) in Int(size.width) * Int(size.height) }
+                let chosen = sizes.filter { pixels($0) <= Self.guideFramePixelCeiling }
+                    .max { pixels($0) < pixels($1) }
+                    ?? sizes.min { pixels($0) < pixels($1) }
+                if let chosen {
+                    self.photoOutput.maxPhotoDimensions = chosen
+                    LLog("guide: frames at \(chosen.width)×\(chosen.height)"
+                         + " (the lens offers \(sizes.map { "\($0.width)×\($0.height)" }.joined(separator: ", ")))")
+                }
             }
             CaptureRotation.apply(
                 CaptureRotation.angle(for: self.captureOrientation()),

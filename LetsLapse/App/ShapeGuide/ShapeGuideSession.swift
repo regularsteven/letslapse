@@ -48,6 +48,11 @@ final class ShapeGuideSession {
     /// tracked and nothing about framing is flagged — the "matching shapes
     /// across a set" use. A picked subject is always followed.
     var followsDrawnShape = true
+    /// Whether the subject is held to the guide's size as well as its place.
+    /// Off is an approach without a plan: the subject is meant to grow, so
+    /// only its drift across the picture is compared and flagged. A plan
+    /// always holds size — its growing target is what paces the approach.
+    var holdsSize = true
     /// Ghost the frame just taken over the live view.
     var showsGhost = true
     /// Whether frames and waypoints record position and heading — the
@@ -178,7 +183,29 @@ final class ShapeGuideSession {
     var alignment: ShapeGuideAlignment? {
         guard follows, let target, let tracked else { return nil }
         return ShapeGuideAlignment(
-            measured: ShapeGuide(kind: target.kind, rect: tracked), target: target, tolerance: tolerance)
+            measured: ShapeGuide(kind: target.kind, rect: tracked), target: target, tolerance: tolerance,
+            comparesSize: comparesSize)
+    }
+
+    /// Whether size counts: always with a plan, else the person's choice.
+    var comparesSize: Bool { activePlan != nil || holdsSize }
+
+    /// The target as the viewfinder draws it. Held to place only, it is drawn
+    /// at the subject's own size — an outline at the size the guide was set
+    /// at, beside a subject five times bigger, would read as a fault that is
+    /// not one.
+    var drawnTarget: ShapeGuide? {
+        guard let target else { return nil }
+        guard !comparesSize, follows, let tracked else { return target }
+        return ShapeGuide(kind: target.kind, centerX: target.centerX, centerY: target.centerY,
+                          width: Double(tracked.width), height: Double(tracked.height))
+    }
+
+    /// The guide in hand is a drawn shape that follows what is inside it —
+    /// as opposed to a picked subject, or a plan's guides.
+    var followsDrawnOutline: Bool {
+        guard activePlan == nil, let guide else { return false }
+        return guide.kind != .subject && followsDrawnShape
     }
 
     var isAligned: Bool { alignment?.isAligned ?? false }
@@ -294,7 +321,14 @@ final class ShapeGuideSession {
         // has been lost: tapping it is how it is found again, mid-run too.
         if trackingLost || (phase != .idle && needsSubject) {
             notice = nil
-            tracker.pick(at: point)
+            if followsDrawnOutline, let guide {
+                // A drawn shape has no subject to lift: the person frames the
+                // thing back inside the shape and taps, and the tracker starts
+                // again on what is inside it now.
+                tracker.follow(guide.rect, isSubject: false)
+            } else {
+                tracker.pick(at: point)
+            }
             return true
         }
         return false

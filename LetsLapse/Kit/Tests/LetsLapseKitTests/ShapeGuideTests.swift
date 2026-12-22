@@ -70,6 +70,23 @@ final class ShapeGuideTests: XCTestCase {
         XCTAssertTrue(big.nudges().contains(.aimUp))
     }
 
+    /// An approach without a plan: the subject is meant to grow, so only its
+    /// place is held.
+    func testPlaceOnlyLetsTheSubjectGrow() {
+        let target = guide(0.5, 0.5, 0.12, 0.12)
+        let grown = guide(0.51, 0.5, 0.60, 0.60)
+        XCTAssertFalse(ShapeGuideAlignment(measured: grown, target: target).isAligned)
+        let placeOnly = ShapeGuideAlignment(measured: grown, target: target, comparesSize: false)
+        XCTAssertTrue(placeOnly.isAligned)
+        XCTAssertEqual(placeOnly.sizeRatio, 5, accuracy: 1e-9)
+        XCTAssertTrue(placeOnly.nudges().isEmpty)
+        // Drift across the picture is still the fault it always was.
+        let drifted = ShapeGuideAlignment(measured: guide(0.62, 0.5, 0.6, 0.6), target: target, comparesSize: false)
+        XCTAssertEqual(drifted.nudges(), [.aimRight])
+        XCTAssertEqual(
+            ShapeGuideFlags.evaluate(alignment: drifted, steady: true, levelDegrees: nil), [.position])
+    }
+
     func testTheReferenceShootsDriftIsFarOutsideTolerance() {
         // The brief's measured case: the mast between 29 % and 51 % across.
         let target = guide(0.40, 0.5, 0.1, 0.12)

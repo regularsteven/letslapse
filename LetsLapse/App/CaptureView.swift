@@ -6358,6 +6358,12 @@ struct CaptureView: View {
             return true
         case .deleteLastFrame:
             guard camera.isScannerActive else { return false }
+            #if os(iOS)
+            // A Shape run rides the Scanner's path but keeps its own count
+            // and its own per-frame record: a frame deleted from under it
+            // would leave both one out.
+            guard !camera.isGuideRunning else { return false }
+            #endif
             camera.deleteLastScannerFrame()
             return true
         case .setFramesPerBlend:
