@@ -628,6 +628,19 @@ final class CameraController: NSObject, ObservableObject {
     /// back. Drawn in the HUD so a shoot that has quietly stopped firing
     /// explains itself.
     private var scannerWaitingForSteady = false
+
+    // Shape guide (#131) — a guided handheld interval. It rides the Scanner's
+    // still path (`scannerActive` is true for the whole of a guided run) with
+    // no engine of its own: the capture screen's `ShapeGuideSession` decides
+    // when to fire. All sessionQueue-confined.
+    private var guideRunActive = false
+    private var guideLogWriter: ShapeGuideLogWriter?
+    /// What the guide knew when each frame was asked for, by pose index, until
+    /// the frame lands and is written into `frames.guide`.
+    private var guideFrameByPose: [Int: GuideFrame] = [:]
+    /// The tracker's preview tap. Unlike the other three taps it stays on the
+    /// session through a run's start — the guide has to keep watching.
+    private var guideOutput: AVCaptureVideoDataOutput?
     #endif
     private var videoStabilizationRequested = true
     /// When set, captured media is geotagged: stills with the latest location
@@ -2607,6 +2620,16 @@ final class CameraController: NSObject, ObservableObject {
     func selectStop(_ stop: DerivedOpticsStop) {
         sessionQueue.async {
             guard !self.captureIsRunning else { return }
+            #if os(iOS)
+            // A Shape guide run reads the subject's size as distance, so its
+            // zoom is locked from the first frame to the last — here, at the
+            // one door every zoom change comes through (the pinch, the lens
+            // chips, the Watch and the Mac remote), not only on the screen.
+            if self.guideRunActive {
+                LLog("optics: zoom change refused — a Shape guide run holds its zoom")
+                return
+            }
+            #endif
             RecordingSettingsStore.save(stopFactor: stop.displayFactor)
             if self.physicalWorldActive {
                 self.selectPhysicalStop(stop)
@@ -9572,16 +9595,29 @@ final class CameraController: NSObject, ObservableObject {
             // Only the primary file is registered as a project frame, so every
             // count in the app (HUD, target ring, stack estimate) means poses.
             photoURLs.append(url)
+            let captureTime = Date()
+            // A guided frame: the pause before it rides the time axis, and
+            // what the guide knew at the shutter goes into its own sidecar
+            // under the same index and the same clock time.
+            let guided = guideFrameByPose.removeValue(forKey: index)
             scannerWriter?.append(FrameTimestamps.Entry(
                 frame: index,
-                captureTime: Date(),
+                captureTime: captureTime,
                 shutter: videoDevice?.exposureDuration.seconds ?? 0,
                 iso: Double(videoDevice?.iso ?? 0),
                 ev: 0,
                 // Present only when there was a rectangle at the moment the
                 // shutter was asked for — the key's absence is how a later
                 // correction knows this frame has no geometry to rectify from.
-                rectangle: scannerQuadByRequest[photo.resolvedSettings.uniqueID]))
+                rectangle: scannerQuadByRequest[photo.resolvedSettings.uniqueID],
+                pausedBefore: guided.flatMap { $0.entry.pausedBefore }))
+            if var entry = guided?.entry {
+                entry.frame = index
+                entry.captureTime = captureTime
+                if guideLogWriter?.append(entry) != true {
+                    LLog("guide: could not write frame \(index + 1) to \(ShapeGuideLog.fileName)")
+                }
+            }
         } else if index < scannerFrames.count {
             scannerFrames[index].processed = url
         }
@@ -9706,6 +9742,16 @@ final class CameraController: NSObject, ObservableObject {
         // one part of a run the room can see, so it should stop the moment the
         // run does rather than a beat later.
         disableScannerTorch()
+        // A guided run comes down through here too: it was a Scanner-path run
+        // with another engine's shutter (see `startGuideRun`).
+        let wasGuided = guideRunActive
+        if wasGuided {
+            guideRunActive = false
+            guideLogWriter?.close()
+            guideLogWriter = nil
+            guideFrameByPose = [:]
+            restoreConstituentSwitchingAfterRun()
+        }
         scannerActive = false
         scannerCapturePending = false
         detachScannerTapNow()
@@ -9739,14 +9785,17 @@ final class CameraController: NSObject, ObservableObject {
         // a 36-pose set is seconds of GPU work that belongs behind an explicit
         // "Correct perspective" action rather than in a capture teardown, and
         // the originals stay untouched either way.
-        LLog("scanner: end after \(urls.count) poses")
-        CaptureSessionLogger.shared.log("capture_end", ["kind": "scanner", "frameCount": urls.count])
+        LLog(wasGuided ? "guide: end after \(urls.count) frames" : "scanner: end after \(urls.count) poses")
+        CaptureSessionLogger.shared.log(
+            "capture_end", ["kind": wasGuided ? "shapeGuide" : "scanner", "frameCount": urls.count])
         scannerFrameCap = nil
         scannerFrames = []
 
         // Hand the camera back. The run owned the exposure; the framing screen
-        // shouldn't inherit a frozen one.
-        if let device = videoDevice, !exposureLocked, (try? device.lockForConfiguration()) != nil {
+        // shouldn't inherit a frozen one. A guided run never took the exposure
+        // or the focus, so it has nothing to hand back.
+        if !wasGuided,
+           let device = videoDevice, !exposureLocked, (try? device.lockForConfiguration()) != nil {
             if device.isExposureModeSupported(.continuousAutoExposure) {
                 device.exposureMode = .continuousAutoExposure
             }
@@ -9773,10 +9822,238 @@ final class CameraController: NSObject, ObservableObject {
         releaseRunFocusLock()
         DispatchQueue.main.async {
             self.isIntervalRunning = false
-            LLPerf.event("run flag off", "scanner finished")
+            LLPerf.event("run flag off", wasGuided ? "shape guide finished" : "scanner finished")
             self.scannerState = nil
+            if wasGuided { self.isGuideRunning = false }
             if !urls.isEmpty {
                 self.onFinishPhotos?(urls)
+            }
+        }
+    }
+
+    // MARK: - Shape guide (a guided handheld interval — #131)
+    //
+    // The capture half of Shape-mation: a handheld shoot in which a guide says
+    // where the subject should sit and how big, and the frames come on a
+    // countdown that follows the person (`docs/shape-guide-capture.md`).
+    //
+    // **The camera's part is deliberately small.** The run is a Scanner-path
+    // run — the same full-sensor stills, the same pose bookkeeping, the same
+    // `frames.timestamps`, the same teardown — with nothing here deciding when
+    // to fire. The capture screen's `ShapeGuideSession` owns the tracker, the
+    // alignment and the countdown, and calls `fireGuideFrame` on the beat.
+    //
+    // What it does **not** take from Scanner, because a walk towards a subject
+    // is not a page on a desk: the exposure, white balance and focus lock (all
+    // three have to follow the scene), and the lamp.
+    //
+    // What it adds: the zoom and the lens are held for the whole run
+    // (`selectStop` refuses, and the combined camera's lens switching is
+    // locked) — the subject's size on screen is the run's measure of distance,
+    // and a zoom change or a lens hand-over mid-shoot would break it.
+
+    /// What the guide knew at the moment a frame was asked for. `frame` and
+    /// `captureTime` are filled in when the frame lands.
+    struct GuideFrame {
+        var entry: ShapeGuideLog.Entry
+    }
+
+    /// Whether a guided run is in flight — the main-thread mirror the capture
+    /// screen reads.
+    @Published private(set) var isGuideRunning = false
+
+    #if DEBUG
+    /// `LL_SHAPEGUIDE`'s running states: the run flag up with no run behind
+    /// it, so the simulator can draw the HUD.
+    func stageGuideRun() { isGuideRunning = true }
+    #endif
+
+    /// Starts a guided run. `preferRAW` is the format dial's answer, as it is
+    /// for Scanner. `plan`, when the shoot follows one, is written beside the
+    /// frames so it stays with the shoot. `completion` reports, on the main
+    /// queue, whether the run actually started.
+    func startGuideRun(
+        preferRAW: Bool, plan: ShapeGuidePlan?, completion: @escaping (Bool) -> Void
+    ) {
+        sessionQueue.async {
+            guard !self.movieOutput.isRecording, self.intervalTimer == nil,
+                  !self.isLiveBlendActive, !self.scannerActive else {
+                LLog("guide: start refused — another capture is in flight")
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            // The other preview taps come off, as for every capture start. The
+            // guide's own tap stays: the tracker must not lose the subject
+            // across the first frame.
+            self.detachTestCardTapNow()
+            self.detachFramingTapNow()
+            self.detachShapeTapNow()
+
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("guide-\(self.runIdentity.mint().uuidString)")
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            } catch {
+                LLog("guide: could not create temp directory: \(error)")
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+
+            // Full-sensor stills, as Scanner shoots them. Arming the mode has
+            // already put the viewfinder on the photo preset, so this is a
+            // no-op for the tracker's frames in the normal case.
+            self.scannerPreviousPreset = self.session.sessionPreset
+            if self.session.sessionPreset != .photo {
+                self.session.beginConfiguration()
+                self.session.sessionPreset = .photo
+                self.session.commitConfiguration()
+            }
+            self.scannerWantedRAW = preferRAW
+            self.scannerRawPixelFormat = preferRAW ? self.availableBayerRawFormats().first : nil
+            if preferRAW, self.scannerRawPixelFormat == nil {
+                LLog("guide: no Bayer RAW under the photo configuration — capturing processed stills")
+            }
+            self.publishFormat()
+            if let dimensions = self.videoDevice?.activeFormat.supportedMaxPhotoDimensions.last {
+                self.photoOutput.maxPhotoDimensions = dimensions
+            }
+            CaptureRotation.apply(
+                CaptureRotation.angle(for: self.captureOrientation()),
+                to: self.photoOutput.connection(with: .video))
+
+            self.photoDirectory = directory
+            self.photoURLs = []
+            self.scannerFrames = []
+            self.scannerFrameCap = nil
+            self.scannerCapturePending = false
+            self.scannerActive = true
+            self.guideRunActive = true
+            self.scannerWriter = FrameTimestampWriter(directory: directory)
+            self.guideLogWriter = ShapeGuideLogWriter(directory: directory)
+            if self.guideLogWriter == nil {
+                LLog("guide: could not open \(ShapeGuideLog.fileName) — the run goes on without its record")
+            }
+            self.guideFrameByPose = [:]
+            self.scannerPoseIndexByRequest = [:]
+            self.scannerPoseDepth = 1
+            self.scannerPoseFramesRemaining = 0
+            self.scannerPoseStack = nil
+            self.scannerStacking = false
+            self.scannerEngine = nil
+            if let plan {
+                do {
+                    try plan.write(to: directory.appendingPathComponent(ShapeGuidePlan.fileName))
+                } catch {
+                    LLog("guide: could not store the plan with the shoot — \(error.localizedDescription)")
+                }
+            }
+
+            // One lens for the whole shoot: the combined camera may not hand
+            // over to another constituent mid-run. (The stop itself is held by
+            // `selectStop`.)
+            self.lockConstituentSwitchingForRun()
+
+            let projectID = self.runIdentity.current ?? self.runIdentity.mint()
+            CaptureSessionLogger.shared.log("capture_start", [
+                "kind": "shapeGuide",
+                "projectID": projectID.uuidString,
+                "raw": self.scannerRawPixelFormat != nil,
+                "rawRequested": preferRAW,
+                "plan": plan?.id.uuidString ?? "",
+                "waypoints": plan?.waypoints.count ?? 0,
+            ])
+            LLog("guide: start raw=\(self.scannerRawPixelFormat != nil) (requested \(preferRAW))"
+                 + " plan=\(plan.map { "\($0.name), \($0.waypoints.count) waypoints" } ?? "none")"
+                 + " zoom=\(String(format: "%.2f", Double(self.videoDevice?.videoZoomFactor ?? 0)))")
+
+            DispatchQueue.main.async {
+                self.photoCount = 0
+                self.captureRunStartedAt = Date()
+                self.liveExposure = nil
+                self.isIntervalRunning = true
+                self.isGuideRunning = true
+                completion(true)
+            }
+        }
+    }
+
+    /// Takes one guided frame now. `completion` reports, on the main queue,
+    /// whether a request actually went out — it does not when the frame before
+    /// is still being written, and the caller asks again on its next tick.
+    func fireGuideFrame(_ frame: GuideFrame, completion: @escaping (Bool) -> Void) {
+        sessionQueue.async {
+            guard self.guideRunActive else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            let index = self.scannerFrames.count
+            guard self.fireScannerCapture() else {
+                LLog("guide: frame \(index + 1) held — the frame before is still landing")
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            self.guideFrameByPose[index] = frame
+            DispatchQueue.main.async { completion(true) }
+        }
+    }
+
+    func stopGuideRun(source: CaptureSessionLogger.StopSource = .phone) {
+        CaptureSessionLogger.shared.log("stop_requested", ["source": source.rawValue, "kind": "shapeGuide"])
+        cancelScheduledStop()
+        sessionQueue.async {
+            guard self.guideRunActive else { return }
+            self.finishScannerOnQueue()
+        }
+    }
+
+    /// Attaches the Shape guide's tracker tap. Idle or running — the tap is
+    /// put on while the mode is armed and stays through the run. If the
+    /// session will not take another video output (the Watch's framing tap
+    /// may hold the slot), the guide says so in the log and the caller shows
+    /// that tracking is unavailable.
+    func startGuideTap(_ tracker: ShapeGuideTracker, completion: ((Bool) -> Void)? = nil) {
+        sessionQueue.async {
+            // The Photo viewfinder's shape pass and the guide never run
+            // together (different modes); its output would only take the slot.
+            self.detachShapeTapNow()
+            let output: AVCaptureVideoDataOutput
+            if let existing = self.guideOutput {
+                output = existing
+            } else {
+                output = AVCaptureVideoDataOutput()
+                output.videoSettings = [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                ]
+                output.alwaysDiscardsLateVideoFrames = true
+                self.guideOutput = output
+            }
+            var attached = self.session.outputs.contains(output)
+            if !attached {
+                self.runTapTransaction("guide tap attached") {
+                    if self.session.canAddOutput(output) {
+                        self.session.addOutput(output)
+                        attached = true
+                    } else {
+                        LLog("guide: session refused the tracker tap — tracking unavailable")
+                    }
+                }
+            }
+            if attached {
+                output.setSampleBufferDelegate(tracker, queue: tracker.queue)
+            }
+            DispatchQueue.main.async { completion?(attached) }
+        }
+    }
+
+    func stopGuideTap() {
+        sessionQueue.async {
+            // Never under a guided run: the run's own stop takes the tap off
+            // after the last frame.
+            guard !self.guideRunActive, let output = self.guideOutput else { return }
+            output.setSampleBufferDelegate(nil, queue: nil)
+            if self.session.outputs.contains(output) {
+                self.runTapTransaction("guide tap detached") { self.session.removeOutput(output) }
+                LLog("guide: tracker tap detached")
             }
         }
     }
@@ -11381,8 +11658,17 @@ extension CameraController {
     /// dictionary added (pixels untouched — the original encoded image is
     /// preserved). Any failure falls back to writing the raw data unmodified.
     fileprivate func writeCapturedPhoto(_ data: Data, to url: URL) -> Bool {
+        #if os(iOS)
+        // A guided frame also says which way the camera faced and how far the
+        // fix can be trusted (#131). Every other shoot's EXIF is as it was.
+        let guided = guideRunActive
+        #else
+        let guided = false
+        #endif
         let gpsDictionary: Any? = (gpsTaggingEnabled
-            ? LocationService.shared.latestLocation?.exifGPSDictionary()
+            ? LocationService.shared.latestLocation?.exifGPSDictionary(
+                heading: guided ? LocationService.shared.latestHeading : nil,
+                withAccuracy: guided)
             : nil)
         // "Capture Flat": bake a low-contrast, desaturated grade into the JPEG
         // at save time (GPS carried along). On failure, fall through to writing

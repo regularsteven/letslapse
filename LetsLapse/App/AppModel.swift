@@ -8021,6 +8021,10 @@ final class AppModel: ObservableObject {
                     FrameTimestamps.fileName,
                     CaptureExposureLog.sessionFileName,
                     CaptureExposureLog.sidecarFileName,
+                    // A Shape guide shoot's per-frame record and its plan
+                    // (#131) — capture facts like the two above.
+                    ShapeGuideLog.fileName,
+                    ShapeGuidePlan.fileName,
                 ]
                 // The blend engine's experiment log, when the capture screen
                 // parked it beside the frames — by its own `liveblend-…json`

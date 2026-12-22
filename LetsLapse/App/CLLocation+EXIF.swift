@@ -1,10 +1,29 @@
 import CoreLocation
 import Foundation
 import ImageIO
+import LetsLapseKit
 
 extension CLLocation {
     /// The EXIF GPS dictionary for this fix, keyed for `kCGImagePropertyGPSDictionary`.
-    func exifGPSDictionary() -> [String: Any] {
+    ///
+    /// `heading` adds which way the camera faced (`GPSImgDirection`, true
+    /// north where the compass could work it out, magnetic otherwise) and
+    /// `withAccuracy` adds the fix's own error radius (`GPSHPositioningError`)
+    /// — both for a Shape guide frame (#131). The defaults write exactly what
+    /// every other shoot has always written.
+    func exifGPSDictionary(heading: HeadingFix? = nil, withAccuracy: Bool = false) -> [String: Any] {
+        var dict = baseExifGPSDictionary()
+        if withAccuracy, horizontalAccuracy >= 0 {
+            dict[kCGImagePropertyGPSHPositioningError as String] = horizontalAccuracy
+        }
+        if let heading, heading.isValid {
+            dict[kCGImagePropertyGPSImgDirection as String] = heading.degrees
+            dict[kCGImagePropertyGPSImgDirectionRef as String] = heading.trueNorth != nil ? "T" : "M"
+        }
+        return dict
+    }
+
+    private func baseExifGPSDictionary() -> [String: Any] {
         let lat = coordinate.latitude
         let lon = coordinate.longitude
         let alt = altitude

@@ -70,6 +70,13 @@ enum IntervalCaptureMode: String, CaseIterable, Identifiable {
     /// The Holy Grail servo still walks the exposure inside each rung's box;
     /// interval and blend step at the rung boundary. `docs/light-ladder.md`.
     case ladder
+    /// **Shape-mation's capture half** (#131): a handheld shoot in which a
+    /// guide says where the subject should sit and how big, a tracker says
+    /// where it is, and the frames come on a countdown that follows the
+    /// person's own pace. Like Scanner it takes the shutter away from the
+    /// timer; unlike Scanner the thing it watches is the framing, not the
+    /// scene going still. `docs/shape-guide-capture.md`.
+    case shape
 
     var id: String { rawValue }
 
@@ -96,6 +103,7 @@ enum IntervalCaptureMode: String, CaseIterable, Identifiable {
         case .holyGrail: return "Dynamic"
         case .scanner: return "Scan"
         case .ladder: return "Ladder"
+        case .shape: return "Shape"
         }
     }
 
@@ -112,6 +120,10 @@ enum IntervalCaptureMode: String, CaseIterable, Identifiable {
         case .holyGrail: return "Dynamic Light · Holy Grail"
         case .scanner: return "Scanner · fires when the scene stills"
         case .ladder: return "Ladder · a table of light states"
+        // The app's one name for both halves of the feature (Steven,
+        // 2026-12-22): the processing side has been "Shape-mation" since the
+        // spike; the brief's "Shapenation" is the same word.
+        case .shape: return "Shape-mation · a guide holds your subject"
         }
     }
 
@@ -124,12 +136,14 @@ enum IntervalCaptureMode: String, CaseIterable, Identifiable {
 
     /// Whether this mode takes the spacing over entirely, so EVERY isn't drawn
     /// at all — Scanner's shutter is the scene's; Ladder's spacing is the
-    /// active rung's.
-    var ownsInterval: Bool { self == .scanner || self == .ladder }
+    /// active rung's; Shape's is the person's own pace, measured as they go.
+    var ownsInterval: Bool { self == .scanner || self == .ladder || self == .shape }
 
-    /// Whether this mode takes the blend depth over too. Only Ladder: the rung
-    /// says how many frames a window stacks, so BLEND isn't drawn either.
-    var ownsBlend: Bool { self == .ladder }
+    /// Whether this mode takes the blend depth over too. Ladder: the rung
+    /// says how many frames a window stacks. Shape: one frame a step — a
+    /// stack shot from a hand between two steps would average a walk — so
+    /// BLEND isn't drawn for either.
+    var ownsBlend: Bool { self == .ladder || self == .shape }
 
     /// Whether this mode *requires* Auto — named for the reconciliation that
     /// reads it (`reconcileIntervalAuto`). Scanner alone: Ladder owns the
@@ -155,6 +169,11 @@ enum IntervalCaptureMode: String, CaseIterable, Identifiable {
         return true
         #endif
     }
+
+    /// Whether a remote (the Watch, the Mac's remote window) may switch the
+    /// camera to this mode. Shape cannot be set up from a wrist: its guide is
+    /// set by touching the subject on the phone's own viewfinder.
+    var isRemoteSelectable: Bool { self != .shape }
 
     /// The MODE dial's rows on this platform, in declaration order.
     static var availableCases: [IntervalCaptureMode] { allCases.filter(\.isAvailableOnThisPlatform) }
