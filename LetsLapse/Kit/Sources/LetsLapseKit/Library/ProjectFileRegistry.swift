@@ -175,6 +175,11 @@ public enum ProjectFileRegistry {
         ProjectFile("frames.exposure", at: .source, class: .captureFact, travels: true, isHotPath: true),
         ProjectFile("capture_log.json", at: .source, class: .captureFact, travels: true),
         ProjectFile("sequence.json", at: .source, class: .captureFact, travels: true),
+        // A Shape guide shoot (#131): what the guide asked of each frame and
+        // what it got (`ShapeGuideLog`), and the plan the shoot followed, if
+        // it had one (`ShapeGuidePlan`, waypoint pictures inside it).
+        ProjectFile(ShapeGuideLog.fileName, at: .source, class: .captureFact, travels: true),
+        ProjectFile(ShapeGuidePlan.fileName, at: .source, class: .captureFact, travels: true),
         // The ramp engine's legacy experiment document, named for the last
         // frame (`frame-05661.json`, up to 8 MB), and the live-blend logs —
         // written once at finish; carried by the PicPlace records bundle

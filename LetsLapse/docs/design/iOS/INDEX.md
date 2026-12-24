@@ -2,6 +2,23 @@
 
 Canvas 393×852 pt (iPhone 16/17 class). One file per screen per orientation; variants in the filename. Status: ✅ Synced · ⚠️ Stale · 🟡 Planned (not yet drawn).
 
+🟡 **2026-12-22, Shape guide (#131) — Interval's fifth MODE, code first (Steven's call); mirrors owed after the running
+app is signed off on a phone** (`docs/shape-guide-capture.md`). The MODE dial gains **Shape** ("Shape-mation · a guide
+holds your subject" in the menu); EVERY and BLEND are not drawn under it. Planned files, each staged in the Simulator
+with `LL_CAPTURE=1 LL_SHAPEGUIDE=<state>`: `capture-interval.shape.portrait.svg` (`armed` — the GUIDE row under the
+dials: Set guide · Plan a shoot · Ghost; dashed target and amber corner brackets on the viewfinder),
+`capture-interval.shape-aligned` (`aligned` — both green), `capture-interval.shape-setting` (`setting` — the guide
+state's bar: Subject · Rectangle · Circle, Clear, Done), `capture-interval.shape-drawing` (`drawing` — a drawn circle,
+the Follows it / Outline only chip), `capture-interval.shape-planning` (`planning` — Add waypoint · Undo · Finish),
+`capture-interval.shape-pace` (`pace` — "Setting your pace · 3 of 4"), `capture-interval.shape-running` (`running` —
+the count, "Next in 2.3 s", every 5.4 s · 2 flagged, Pause; the nudge pill and the drift line),
+`capture-interval.shape-plan-running` (`plan` — "/ 45" and the waypoint line), `capture-interval.shape-paused`
+(`paused`), `capture-interval.shape-lost` (`lost` — the red "Lost the subject — tap it again"), and
+`shape-plan.sheet.portrait.svg` + `shape-plan.editor.portrait.svg` (`sheet` — Plan a shoot and one plan's route).
+Swift: `App/ShapeGuide/ShapeGuideViews.swift` (`ShapeGuideOverlay`, `ShapeGuideArmedRow`, `ShapeGuideReadout`),
+`App/ShapeGuide/ShapeGuidePlanSheet.swift`, hooks in `App/CaptureView.swift` (`shapeGuideChrome`, `shapeGuideRow`).
+No existing mirror changes: every other MODE draws what it drew.
+
 🟡 **2026-12-10, iPhone Duo (#45):** the Duo FOLDED is an iPhone like any other (outer display 466×678, compact width)
 and renders these files. UNFOLDED, its inner display (951×669 / 669×951) is regular in both size classes and takes the
 wide layouts drawn in [../iPadOS/](../iPadOS/) — Create's four-card row and split source rows, the Gallery's drawer, the

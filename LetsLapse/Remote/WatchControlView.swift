@@ -1609,7 +1609,7 @@ struct WatchControlView: View {
         .background(RemoteTint.surface, in: RoundedRectangle(cornerRadius: RemoteMetric.rowCorner, style: .continuous))
         .disabled(remote.isSending || !remote.isReachable)
         .sheet(isPresented: $showIntervalModePicker) {
-            List(IntervalCaptureMode.allCases) { option in
+            List(IntervalCaptureMode.allCases.filter(\.isRemoteSelectable)) { option in
                 Button {
                     remote.setIntervalMode(option)
                     showIntervalModePicker = false

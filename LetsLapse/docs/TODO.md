@@ -11,6 +11,32 @@ live inline.
 
 ## Open
 
+### Shape guide — Interval's Shape MODE (Readia #131) — built 2026-12-22 (code first), a phone is owed
+
+**Raised:** 2026-12-22 (Steven, Readia backlog #131) · **Size:** XL · **Status:** engine, camera run, tracker, capture
+screen and plan flow built on `feature/131-shape-guide-capture`; Kit suite green; **never run on a camera**.
+Everything about it — the audit, how it is built, the decisions taken while building, the hooks — is
+[shape-guide-capture.md](shape-guide-capture.md).
+
+The capture half of Shape-mation: a handheld shoot where a guide says where the subject should sit and how big, a
+tracker says where it is, and the frames come on a countdown that follows the person. With a plan (waypoints walked
+beforehand, each with a picture, a position, a heading and a guide) the target eases from one waypoint to the next.
+
+What is left, in the order it should happen:
+
+1. **First run on a phone** (Release build): does the subject lift pick the subject, does the tracker hold it through
+   an approach, how often is it lost. `lapse guide IMG_0226.jpg … --at x,y` on the twelve La Puntilla reference photos
+   first — the brief expects that sculpture to lift patchily.
+2. **The field test** the brief names: a ~45-frame handheld approach, guided against unguided on the same route;
+   `lapse guide --log <project>` gives the subject's spread across the frame to set against the unguided 29–51 %.
+3. **Tune** the tolerances (position 3.5 %, size ±10 %, level 2°) and the cadence (hold 1 s, 10 % a shot, median of
+   three, four pace shots) — DEBUG launch arguments move them without a rebuild.
+4. **Heat on the iPhone 12** over ten minutes, and the compass with the phone on its side.
+5. **Design mirrors** after sign-off — the planned rows are in `docs/design/iOS/INDEX.md`.
+6. **Follow-ups that are their own jobs:** reviewing and dropping flagged frames in the app (today:
+   `lapse guide --log`); measuring drawn rectangles and circles with the live shape pass so *Outline only* shoots get
+   alignment too; writing each frame's measured subject into `shapes.json` for the Shape-mation builder.
+
 ### Editor zoom after #46 — delete the iOS hand-built pinch, move the Mac to NSScrollView, check iPad
 
 **Raised:** 2026-12-11 (what #46 left when it shipped: the editor's zoom and pan

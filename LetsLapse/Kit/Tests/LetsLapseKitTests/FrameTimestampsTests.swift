@@ -138,6 +138,23 @@ final class FrameTimestampsTests: XCTestCase {
         XCTAssertEqual(stamps.elapsedSeconds, [0, 30, 30])
     }
 
+    /// A Shape guide shoot's pause (#131): the frame keeps its real clock
+    /// time, and the time axis leaves the stop out.
+    func testPausedTimeIsLeftOutOfTheAxis() throws {
+        var resumed = entry(2, 135)
+        resumed.pausedBefore = 120
+        let stamps = FrameTimestamps(entries: [entry(0, 0), entry(1, 5), resumed, entry(3, 141)])
+        XCTAssertEqual(stamps.elapsedSeconds, [0, 5, 15, 21])
+
+        // And the field survives the file: absent where there was no pause.
+        let writer = try XCTUnwrap(FrameTimestampWriter(directory: directory))
+        for entry in stamps.entries { writer.append(entry) }
+        writer.close()
+        let text = try String(contentsOf: writer.url, encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "pausedBefore").count - 1, 1)
+        XCTAssertEqual(try FrameTimestamps.load(from: writer.url).elapsedSeconds, [0, 5, 15, 21])
+    }
+
     func testASubsetCanBePickedByCaptureOrder() {
         let stamps = FrameTimestamps(entries: [entry(0, 0), entry(1, 30), entry(2, 90)])
         XCTAssertEqual(stamps.elapsedSeconds(forOrders: [0, 2]), [0, 90])

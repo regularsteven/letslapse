@@ -54,6 +54,18 @@ struct CaptureView: View {
     /// holding an `@Observable`, so its samples re-render the overlay and
     /// not this body.
     @State private var liveShapes = LiveShapeFinder()
+    #if os(iOS)
+    /// Shape guide (#131, `App/ShapeGuide/`): Interval's Shape MODE — the
+    /// guide, the tracker's readings, the countdown. `@State` holding an
+    /// `@Observable` for the reason `liveShapes` is: its readings re-render
+    /// the overlay and the HUD, not this body.
+    @State private var shapeGuide = ShapeGuideSession()
+    @ObservedObject private var shapePlans = ShapeGuidePlanStore.shared
+    @State private var showShapePlanSheet = false
+    /// The plan sheet opens on the plan in use — set after a walk, so the
+    /// next thing on screen is how long the shoot runs.
+    @State private var shapePlanSheetOpensOnPlan = false
+    #endif
     /// Monitor test-rig watcher/executor (see TestCardRig.swift): watches the
     /// idle Video preview for the test card, then runs its script hands-free.
     @StateObject private var testRig = TestCardRigController()
@@ -218,6 +230,11 @@ struct CaptureView: View {
     /// True while Interval's MODE dial is on Scanner.
     private var scannerArmed: Bool {
         mode == .interval && intervalMode == .scanner
+    }
+    /// True while Interval's MODE dial is on Shape — the guided handheld
+    /// shoot (#131).
+    private var shapeArmed: Bool {
+        mode == .interval && intervalMode == .shape
     }
     /// Whether EVERY is effectively Auto right now — the dial's value only
     /// means Auto under a mode that can pace, and Scanner is always Auto.
@@ -522,10 +539,10 @@ struct CaptureView: View {
         // The ladder chrome wraps the lifecycle pair so the order is what it
         // was: `configureOnAppear` first, then the preview meter; the
         // preview meter off first, then `cleanUpOnDisappear`.
-        return ladderChrome(
+        return shapeGuideChrome(ladderChrome(
             sheets
             .onAppear(perform: configureOnAppear)
-            .onDisappear(perform: cleanUpOnDisappear))
+            .onDisappear(perform: cleanUpOnDisappear)))
         // Keep the recent-capture tile current: a new project (any mode) takes
         // the slot, and a Photo shot's blend replaces its own hero moments after
         // the capture itself lands.
@@ -1050,12 +1067,16 @@ struct CaptureView: View {
         camera.setStillsCapture(mode != .video)
         camera.setPhotoViewfinder(mode == .photo)
         updateShapeWatch()
+        #if os(iOS)
+        updateShapeGuideArming()
+        #endif
         #if DEBUG
         applyModePreviewHook()
         applyAutoShapesPreviewHook()
         applyStandbyPreviewHook()
         applyHolyGrailPreviewHook()
         applyScannerPreviewHook()
+        applyShapeGuidePreviewHook()
         applyLadderPreviewHook()
         applyBurstPreviewHook()
         applyFocusPreviewHook()
@@ -1484,7 +1505,10 @@ struct CaptureView: View {
         // frames are for a solver — so it frames on the sensor too, and the
         // viewfinder shows what the run will really capture rather than the
         // 16:9 crop the video format would have given.
-        return model.intervalOutputFormat == .dng || scannerArmed
+        // Shape frames on the sensor too: its run shoots full-sensor stills,
+        // and a guide set on a 16:9 viewfinder would mean something else on
+        // the 4:3 frames the run captures.
+        return model.intervalOutputFormat == .dng || scannerArmed || shapeArmed
     }
 
     /// A Photo shot should land as DNG when the format is selected and the
@@ -1617,6 +1641,10 @@ struct CaptureView: View {
         // keeps it live for the next shot). Idempotent with `camera.stop()`.
         camera.endSessionLog()
         #if os(iOS)
+        // Shape's tracker tap and compass belong to this screen: stand the
+        // guide down whether or not its dial is still on Shape.
+        shapeGuide.runEnded()
+        shapeGuide.disarm()
         LocationService.shared.stopUpdates()
         watchRemote.setCommandHandler(nil)
         UIApplication.shared.isIdleTimerDisabled = false
@@ -2169,6 +2197,17 @@ struct CaptureView: View {
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
+                // Shape: the target, where the subject really is, and — while
+                // the guide is being set — the guide's own gestures, which
+                // take every touch on the picture.
+                if shapeArmed {
+                    ShapeGuideOverlay(
+                        session: shapeGuide,
+                        place: { shapeGuidePoint($0, region: geometry, screenSize: screenSize) },
+                        locate: { shapeGuideUpright($0, region: geometry, screenSize: screenSize) },
+                        onFinishPlan: finishShapePlan)
+                    .allowsHitTesting(viewfinderGesturesLocked)
+                }
                 #endif
                 // The armed light panel (or its pill) rides the viewfinder's
                 // top-leading corner in both orientations — see
@@ -2193,6 +2232,13 @@ struct CaptureView: View {
                         return
                     }
                     #if os(iOS)
+                    // Setting the guide, the overlay has the touch. Otherwise
+                    // the guide takes a tap only to find a lost subject again.
+                    if viewfinderGesturesLocked { return }
+                    if shapeArmed, shapeGuide.handleTap(
+                        at: shapeGuideUpright(value.location, region: geometry, screenSize: screenSize)) {
+                        return
+                    }
                     focusTap(at: value.location, region: geometry, screenSize: screenSize)
                     #endif
                 }
@@ -2365,6 +2411,161 @@ struct CaptureView: View {
         return CGPoint(x: origin.x + preview.x * fitted.width, y: origin.y + preview.y * fitted.height)
     }
 
+    // MARK: - Shape guide (Interval's Shape MODE — #131)
+
+    /// Everything the capture screen hangs on Shape: the plan sheet, arming
+    /// with the dial, the run's end, and the pose. One wrapper, like
+    /// `ladderChrome`, so the screen's own modifier chain is no longer.
+    private func shapeGuideChrome<Content: View>(_ content: Content) -> some View {
+        #if os(iOS)
+        content
+        .sheet(isPresented: $showShapePlanSheet) {
+            ShapeGuidePlanSheet(
+                session: shapeGuide, store: shapePlans,
+                locationAvailable: shapeGuideRecordsLocation,
+                openOnCurrentPlan: shapePlanSheetOpensOnPlan
+            ) {
+                shapeGuide.beginPlanning(named: shapePlans.nextName())
+            }
+        }
+        .onChange(of: showShapePlanSheet) { showing in
+            if !showing { shapePlanSheetOpensOnPlan = false }
+        }
+        .onChange(of: shapeArmed) { _ in updateShapeGuideArming() }
+        .onChange(of: camera.isGuideRunning) { running in
+            if !running { shapeGuide.runEnded() }
+        }
+        // The guide is measured in the pose the still will be tagged with,
+        // like the Scanner's quad and the Photo viewfinder's shapes.
+        .onChange(of: camera.rotationAngles.capture) { _ in
+            if shapeArmed { shapeGuide.setPose(camera.currentCaptureOrientation) }
+        }
+        #else
+        content
+        #endif
+    }
+
+    #if os(iOS)
+    /// Whether a Shape shoot records where the phone stood and which way it
+    /// faced: the geotag setting, and the permission behind it. With either
+    /// off the mode still works — plans included — without positions.
+    private var shapeGuideRecordsLocation: Bool {
+        guard gpsEnabled else { return false }
+        let status = LocationService.shared.authorizationStatus
+        return status == .authorizedWhenInUse || status == .authorizedAlways
+    }
+
+    /// Arms or stands down the guide with the dial. Armed, the tracker's tap
+    /// is on the session and the motion and compass sensors are awake.
+    private func updateShapeGuideArming() {
+        if shapeArmed {
+            shapeGuide.recordsLocation = shapeGuideRecordsLocation
+            shapeGuide.arm(camera: camera, steadiness: steadiness)
+        } else {
+            shapeGuide.disarm()
+        }
+    }
+
+    /// The shutter, with Shape armed and nothing running. With nothing to aim
+    /// at yet it opens the guide state instead of starting a shoot that could
+    /// only flag every frame.
+    private func startShapeGuideRun() {
+        guard shapeGuide.canStart else {
+            shapeGuide.beginSettingGuide()
+            return
+        }
+        if shapeGuide.isPlanning {
+            // A walk in progress is finished or cancelled from its own bar.
+            return
+        }
+        shapeGuide.recordsLocation = shapeGuideRecordsLocation
+        shapeGuide.start(preferRAW: model.intervalOutputFormat == .dng)
+    }
+
+    /// The planning bar's Finish: keep the walk as a plan, choose it, and
+    /// open it so its length can be set — or drop a walk too short to shoot.
+    private func finishShapePlan() {
+        guard let plan = shapeGuide.finishPlanning() else {
+            LLog("guide plan: walk dropped — fewer than two waypoints")
+            return
+        }
+        guard shapePlans.save(plan) else { return }
+        shapeGuide.plan = plan
+        shapePlanSheetOpensOnPlan = true
+        showShapePlanSheet = true
+    }
+
+    /// An upright picture point (top-left origin, 0…1) in the viewfinder
+    /// region — the guide's space onto glass, through the same chain the
+    /// Scanner's quad and the Photo viewfinder's shapes take.
+    private func shapeGuidePoint(_ upright: CGPoint, region: GeometryProxy, screenSize: CGSize) -> CGPoint {
+        liveShapeOverlayPoint(
+            shapeGuide.orientation.sensorPoint(upright), region: region, screenSize: screenSize)
+    }
+
+    /// The inverse: a touch in the viewfinder region as an upright picture
+    /// point. `focusTap`'s arithmetic to get onto the preview layer, then the
+    /// layer's own conversion — the only thing that knows the letterbox.
+    private func shapeGuideUpright(_ point: CGPoint, region: GeometryProxy, screenSize: CGSize) -> CGPoint {
+        let frame = region.frame(in: .named(Self.stageSpace))
+        let slide = previewTopAnchorOffset(in: screenSize)
+        if let layer = camera.previewLayer, layer.connection != nil,
+           layer.bounds.width > 1, layer.bounds.height > 1 {
+            let onLayer = CGPoint(x: point.x + frame.minX, y: point.y + frame.minY - slide)
+            return shapeGuide.orientation.uprightPoint(
+                fromSensor: layer.captureDevicePointConverted(fromLayerPoint: onLayer))
+        }
+        // No live connection (the simulator): undo the fitted layout
+        // `liveShapeOverlayPoint` falls back to.
+        let fitted = aspectFitSize(
+            aspectRatio: previewAspectRatio, maxWidth: screenSize.width, maxHeight: screenSize.height)
+        let origin = CGPoint(
+            x: (screenSize.width - fitted.width) / 2 - frame.minX,
+            y: (screenSize.height - fitted.height) / 2 + slide - frame.minY)
+        let preview = CGPoint(
+            x: (point.x - origin.x) / max(fitted.width, 1), y: (point.y - origin.y) / max(fitted.height, 1))
+        return shapeGuide.orientation.uprightPoint(
+            fromSensor: QuadOrientation(pose: orientation).sensorPoint(preview))
+    }
+    #endif
+
+    /// While the guide is being set, the viewfinder's own gestures — the lens
+    /// pinch, the mode swipe, tap-to-focus — are locked off: a pinch sizes
+    /// the guide, never the lens.
+    private var viewfinderGesturesLocked: Bool {
+        #if os(iOS)
+        return shapeArmed && shapeGuide.isSettingGuide
+        #else
+        return false
+        #endif
+    }
+
+    /// Shape's row under the dials while it is armed and idle.
+    @ViewBuilder
+    private var shapeGuideRow: some View {
+        #if os(iOS)
+        if shapeArmed {
+            ShapeGuideArmedRow(session: shapeGuide) { showShapePlanSheet = true }
+        }
+        #endif
+    }
+
+    /// Whether the running row is a Shape shoot's.
+    private var shapeGuideRunShowing: Bool {
+        #if os(iOS)
+        return camera.isGuideRunning
+        #else
+        return false
+        #endif
+    }
+
+    @ViewBuilder
+    private var shapeGuideReadout: some View {
+        #if os(iOS)
+        ShapeGuideReadout(session: shapeGuide)
+        #endif
+    }
+
     /// The live pass runs only while there is nothing else going on: Photo
     /// mode, idle, toggle on. Everything else detaches the tap — the same rule
     /// as the test-card and framing taps, for the same reason (an output added
@@ -2419,7 +2620,7 @@ struct CaptureView: View {
     private var modeSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 40)
             .onEnded { value in
-                guard !isCapturing else { return }
+                guard !isCapturing, !viewfinderGesturesLocked else { return }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 guard abs(dx) > abs(dy) * 1.5, abs(dx) > 60 else { return }
@@ -2447,7 +2648,7 @@ struct CaptureView: View {
     private var lensPinchGesture: some Gesture {
         MagnificationGesture()
             .onChanged { value in
-                guard !isCapturing, camera.availableStops.count > 1 else { return }
+                guard !isCapturing, !viewfinderGesturesLocked, camera.availableStops.count > 1 else { return }
                 let threshold: CGFloat = 1.35
                 while value / pinchBaseline > threshold {
                     pinchBaseline *= threshold
@@ -2971,6 +3172,9 @@ struct CaptureView: View {
                 // counters that would mean nothing.
                 if camera.scannerState != nil {
                     scannerReadout
+                } else if shapeGuideRunShowing {
+                    shapeGuideReadout
+                        .padding(.horizontal, 16)
                 } else {
                     // Design 2026-09-04 (third pass): one amber exposure line
                     // over the bias slider (`exposurePanel` draws the slider,
@@ -3007,6 +3211,7 @@ struct CaptureView: View {
                 intervalPickerRow
                 scannerAspectRow
                 scannerDocumentModeRow
+                shapeGuideRow
             }
         }
     }
@@ -3020,6 +3225,8 @@ struct CaptureView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if camera.scannerState != nil {
                     scannerReadout
+                } else if shapeGuideRunShowing {
+                    shapeGuideReadout
                 } else {
                     if showRunInfo {
                         runInfoPanel
@@ -3051,6 +3258,12 @@ struct CaptureView: View {
                         .padding(.vertical, 5)
                         .background(Color.black.opacity(0.5), in: Capsule())
                     scannerDocumentModeRow
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(Color.black.opacity(0.5), in: Capsule())
+                }
+                if shapeArmed {
+                    shapeGuideRow
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
                         .background(Color.black.opacity(0.5), in: Capsule())
@@ -3225,6 +3438,40 @@ struct CaptureView: View {
                 liveShapes.stageDemoShapes(frameSize: frame)
             }
         }
+    }
+
+    /// `LL_SHAPEGUIDE=<state>` arms the MODE dial on Shape and freezes the
+    /// guide in that state: `armed` (guide set, the subject a little off it),
+    /// `aligned`, `setting` (the guide state, subject tool), `drawing` (a
+    /// drawn circle), `planning` (a walk with two waypoints), and the running
+    /// ones — `pace` (the first shots setting the pace), `running`, `plan` (a
+    /// four-waypoint plan mid-shoot), `paused`, `lost`. `sheet` opens Plan a
+    /// shoot over the armed state with one staged plan in it. The simulator
+    /// has no camera to track a subject in or to start a run on, so none of
+    /// these is reachable off-device. Implies Interval mode; pair with
+    /// `LL_CAPTURE=1`.
+    private func applyShapeGuidePreviewHook() {
+        #if os(iOS)
+        guard let raw = ProcessInfo.processInfo.environment["LL_SHAPEGUIDE"] else { return }
+        mode = .interval
+        intervalModeToken = IntervalCaptureMode.shape.rawValue
+        reconcileIntervalAuto()
+        updateAspectPreview()
+        shapeGuide.stage(raw)
+        if ["pace", "running", "plan", "paused", "lost"].contains(raw) {
+            camera.isIntervalRunning = true
+            camera.stageGuideRun()
+            framingStartedAt = Date().addingTimeInterval(-96)
+        }
+        if raw == "sheet" {
+            let staged = ShapeGuideSession.stagedPlan(waypoints: 4)
+            shapeGuide.plan = staged
+            shapePlans.stage([staged])
+            // A sheet raised as the screen appears is dropped; a beat later
+            // it holds.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { showShapePlanSheet = true }
+        }
+        #endif
     }
 
     private func applyScannerPreviewHook() {
@@ -3807,6 +4054,7 @@ struct CaptureView: View {
         case .scanner: return "Interval · Scanner"
         case .holyGrail: return "Interval · Holy Grail"
         case .ladder: return "Interval · Ladder"
+        case .shape: return "Interval · Shape"
         // Deliberately not renamed alongside the dial: this string is stamped
         // into projects on disk and read back by the rest of the app, so it is
         // data, not a label. The dial says "Basic"; the file keeps saying what
@@ -4640,7 +4888,10 @@ struct CaptureView: View {
     /// so a flip of any row — Settings, the Watch, the remote, the cluster's
     /// own Dim toggle — lands the same way.
     private var shootDisplayPlan: ShootDisplayPlan {
-        let running = isCapturing && mode != .photo
+        // A Shape shoot is never dimmed or blacked out: its screen is the
+        // instrument — the guide, the markers and the countdown are the whole
+        // point of looking at it — so the run does not count as one here.
+        let running = isCapturing && mode != .photo && !shapeArmed
         return ShootDisplayPlan(
             runActive: running,
             // The run's own toggle, not the setting: the setting only seeds it.
@@ -4903,6 +5154,14 @@ struct CaptureView: View {
         // monitor is armed as a *gate* here rather than as a tail-frame log:
         // the camera asks it, per pose, whether the phone is still enough to
         // shoot (see `CameraController.scannerDeviceIsSteady`).
+        #if os(iOS)
+        // Shape takes the shutter from the timer too, and gives it to a
+        // countdown that follows the person (`ShapeGuideSession`).
+        if shapeArmed {
+            startShapeGuideRun()
+            return
+        }
+        #endif
         if scannerArmed {
             steadiness.resetLog()
             steadiness.start()
@@ -5029,6 +5288,10 @@ struct CaptureView: View {
     @ViewBuilder
     private var dimToggleCircle: some View {
         #if os(iOS)
+        // Not under Shape: that shoot's screen is never dimmed
+        // (`shootDisplayPlan`), and a toggle that does nothing is worse than
+        // an empty slot.
+        if !shapeArmed {
         Button {
             runDimEngaged.toggle()
         } label: {
@@ -5040,6 +5303,7 @@ struct CaptureView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(runDimEngaged ? "Stop dimming the screen" : "Dim the screen")
+        }
         #endif
     }
 
@@ -6094,6 +6358,12 @@ struct CaptureView: View {
             return true
         case .deleteLastFrame:
             guard camera.isScannerActive else { return false }
+            #if os(iOS)
+            // A Shape run rides the Scanner's path but keeps its own count
+            // and its own per-frame record: a frame deleted from under it
+            // would leave both one out.
+            guard !camera.isGuideRunning else { return false }
+            #endif
             camera.deleteLastScannerFrame()
             return true
         case .setFramesPerBlend:

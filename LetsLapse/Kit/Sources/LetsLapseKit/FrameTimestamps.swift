@@ -36,6 +36,16 @@ public struct FrameTimestamps: Equatable, Sendable {
         /// `PerspectiveCorrector`), so the sidecar stays a record rather than
         /// an instruction.
         public var rectangle: NormalizedQuad?
+        /// Seconds the shoot stood **paused** between the frame before and
+        /// this one — a Shape guide shoot's pause button (#131). Absent for
+        /// every frame that followed its predecessor without one.
+        ///
+        /// `captureTime` stays the real wall clock, because that is what the
+        /// frame's own record should say; the pause is kept beside it so the
+        /// time axis (`elapsedSeconds`) can leave it out. A two-minute stop
+        /// to let a tour group pass is not two minutes of the scene the clip
+        /// should sit still for.
+        public var pausedBefore: Double?
 
         public init(
             frame: Int,
@@ -43,7 +53,8 @@ public struct FrameTimestamps: Equatable, Sendable {
             shutter: Double,
             iso: Double,
             ev: Double? = nil,
-            rectangle: NormalizedQuad? = nil
+            rectangle: NormalizedQuad? = nil,
+            pausedBefore: Double? = nil
         ) {
             self.frame = frame
             self.captureTime = captureTime
@@ -51,6 +62,7 @@ public struct FrameTimestamps: Equatable, Sendable {
             self.iso = iso
             self.ev = ev
             self.rectangle = rectangle
+            self.pausedBefore = pausedBefore
         }
     }
 
@@ -160,11 +172,19 @@ public struct FrameTimestamps: Equatable, Sendable {
     /// Monotonic by construction: a clock that steps backwards (it shouldn't,
     /// but `Date` is wall-clock) is held at the previous value rather than
     /// producing a non-monotonic presentation timeline.
+    ///
+    /// Time the shoot stood paused (`Entry.pausedBefore`) is left out: every
+    /// frame after a pause sits that much earlier on the axis, so the clip
+    /// does not hold still for a stop the scene never saw.
     public var elapsedSeconds: [Double] {
         guard let first = entries.first?.captureTime else { return [] }
         var last = 0.0
-        return entries.map { entry in
-            let elapsed = max(entry.captureTime.timeIntervalSince(first), last)
+        var paused = 0.0
+        return entries.enumerated().map { index, entry in
+            // A pause recorded on the first frame has nothing before it to
+            // come out of.
+            if index > 0, let pause = entry.pausedBefore, pause > 0 { paused += pause }
+            let elapsed = max(entry.captureTime.timeIntervalSince(first) - paused, last)
             last = elapsed
             return elapsed
         }

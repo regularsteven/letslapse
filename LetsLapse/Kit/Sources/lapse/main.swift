@@ -54,6 +54,15 @@ USAGE:
                             shapes, and the viewfinder's account of the capture
                             (dials, lens, samples, what the live and file passes refused)
 
+  lapse guide <image>... [options]   What "tap the subject" would pick in each
+                            picture: the same subject lift the Shape guide
+                            runs on the viewfinder, on photos instead.
+      --at X,Y              A tap, as fractions of the picture from its top-left
+      --overlay DIR         Write each picture with the found subjects drawn on it
+  lapse guide --log <project-or-source-dir>   What a Shape guide shoot recorded:
+                            frames, flags by reason, how far the subject strayed
+                            and what the countdown did.
+
   lapse framing <project-or-source-dir> [options]   Review the framing of an
                             interval shoot's stills: where each sits against one
                             locked reference, the knocks, and the crop that would
@@ -1123,6 +1132,24 @@ do {
         try runFraming(
             path: args[0], apply: apply, withdraw: withdraw, force: force, jsonPath: jsonPath,
             scale: scale, workers: workers, range: range)
+
+    case "guide":
+        if takeFlag(["--log"]) {
+            guard args.count == 1 else { fail("guide --log needs one project or source directory") }
+            try runGuideLog(path: args[0])
+        } else {
+            var point: CGPoint?
+            if let text = takeOption(["--at"]) {
+                let parts = text.split(separator: ",").compactMap { Double($0) }
+                guard parts.count == 2, parts.allSatisfy({ (0...1).contains($0) }) else {
+                    fail("--at needs x,y as fractions of the picture from its top-left, e.g. 0.4,0.55")
+                }
+                point = CGPoint(x: parts[0], y: parts[1])
+            }
+            let overlay = takeOption(["--overlay"])
+            guard !args.isEmpty else { fail("guide needs at least one picture") }
+            try runGuidePick(paths: args, at: point, overlayDirectory: overlay)
+        }
 
     case "align":
         let range = parseRange(takeOption(["--range"]))

@@ -113,6 +113,7 @@ enum LibrarySwitch {
         LUTStore.reroot()
         BlendProfileStore.reroot()
         ShapemationStore.reroot()
+        ShapeGuidePlanStore.reroot()
         ProjectOrientation.shared.forgetAll()
     }
 }
